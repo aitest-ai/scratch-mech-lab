@@ -1,0 +1,10 @@
+{
+  "name": "scratch-mech-lab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs 8620",
+    "starter": "node tools/make-starter.mjs"
+  },
+  "engines": { "node": ">=20" }
+}
