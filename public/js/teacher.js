@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmt = t => { if (!t) return '–'; const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const mins = ms => Math.round((ms || 0) / 60000);
-const CONCEPTS = ['順序', '重複', '如果', '如果否則', '條件組合', '變數', '清單', '自訂積木'];
+const CONCEPTS = ['順序', '重複', '如果', '如果否則', '條件組合', '變數', '清單', '自訂積木', '廣播'];
 // 積木名稱（版本比較用）
 const OPN = {
   mech_forward: '前進', mech_back: '後退', mech_slash: '揮劍', mech_laser: '雷射', mech_shield: '護盾', mech_charge: '充能', mech_say: '說',
@@ -15,6 +15,9 @@ const OPN = {
   control_if: '如果', control_if_else: '如果否則', control_repeat: '重複幾次', control_repeat_until: '重複直到', control_forever: '重複無限次',
   operator_gt: '>', operator_lt: '<', operator_equals: '=', operator_and: '且', operator_or: '或', operator_not: '不成立', operator_add: '+', operator_subtract: '-', operator_multiply: '×', operator_divide: '÷', operator_random: '隨機', operator_mod: '餘數',
   data_setvariableto: '變數設為', data_changevariableby: '變數改變', procedures_call: '自訂積木',
+  mech_myPos: '我的位置', mech_enemyPos: '敵人背後的空間', mech_lastTaken: '上回合受到的傷害', mech_lastDealt: '上回合造成的傷害', mech_myWins: '我贏了幾局', mech_enemyWins: '敵人贏了幾局',
+  motion_movesteps: '移動', motion_xposition: 'x 座標', looks_say: '說', looks_sayforsecs: '說…秒', looks_think: '想', looks_thinkforsecs: '想…秒', sensing_timer: '計時器',
+  event_broadcast: '廣播', event_broadcastandwait: '廣播並等待', control_stop: '停止',
 };
 const opName = o => OPN[o] || o.replace(/^[a-z]+_/, '');
 let ME = null, OV = null;
@@ -354,7 +357,7 @@ async function calcGrades() {
     const proc = 40 * Math.min(1, (tel.tests || 0) / 30) + 30 * Math.min(1, mins(tel.ms) / 120) + 30 * con.length / CONCEPTS.length;
     let pvp = 0; if (s.ready) { const pct = ready.length > 1 ? ready.filter(r => r < s.rating).length / (ready.length - 1) : 1; pvp = 50 * Math.min(1, s.games / 15) + 50 * pct; }
     let cup = 0, pl = null; if (place && place[s.id]) { pl = place[s.id]; cup = nPl > 1 ? 100 - 40 * (pl - 1) / (nPl - 1) : 100; }
-    const cre = (s.look ? 50 : 0) + 50 * Math.min(1, ['變數', '清單', '自訂積木'].filter(x => con.includes(x)).length / 2);
+    const cre = (s.look ? 50 : 0) + 50 * Math.min(1, ['變數', '清單', '自訂積木', '廣播'].filter(x => con.includes(x)).length / 2);
     const parts = { train, proc, pvp, cup, cre };
     const adj = ADJ[s.id] ? +ADJ[s.id].v || 0 : 0;
     const total = Object.keys(W0).reduce((a, k) => a + parts[k] * W[k] / 100, 0) + adj;

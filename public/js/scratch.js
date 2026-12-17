@@ -22,7 +22,9 @@ class MechExtension {
         { opcode: 'say', blockType: 'command', text: '說 [TEXT]', arguments: { TEXT: { type: 'string', defaultValue: '看招！' } } },
         '---',
         rep('distance', '敵人距離'), rep('myHp', '我的生命'), rep('enemyHp', '敵人生命'), rep('myEnergy', '我的能量'), rep('enemyEnergy', '敵人能量'),
-        rep('enemyLast', '敵人上回合的動作'), rep('myLast', '我上回合的動作'), rep('turn', '回合數'), rep('round', '第幾局'), rep('behind', '背後的空間'), rep('orbDistance', '能量球在前方幾格'),
+        rep('enemyLast', '敵人上回合的動作'), rep('myLast', '我上回合的動作'), rep('turn', '回合數'), rep('round', '第幾局'), rep('myWins', '我贏了幾局'), rep('enemyWins', '敵人贏了幾局'),
+        rep('lastTaken', '上回合我受到的傷害'), rep('lastDealt', '上回合我造成的傷害'),
+        rep('behind', '背後的空間'), rep('enemyPos', '敵人背後的空間'), rep('orbDistance', '能量球在前方幾格'),
         bool('inSlash', '敵人在劍的範圍內？'), bool('inLaser', '敵人在雷射範圍內？'), bool('hasOrb', '場上有能量球？'),
         { opcode: 'enemyDid', blockType: 'Boolean', text: '敵人上回合 [ACT] ？', arguments: { ACT: { type: 'string', menu: 'ACT', defaultValue: '揮劍' } } },
         '---',
@@ -50,13 +52,20 @@ class MechExtension {
   forward() {} back() {} slash() {} laser() {} shield() {} charge() {} say() {}
   distance() { return 6; } myHp() { return 12; } enemyHp() { return 12; } myEnergy() { return 2; } enemyEnergy() { return 2; }
   enemyLast() { return '無'; } myLast() { return '無'; } turn() { return 1; } round() { return 1; } behind() { return 2; } orbDistance() { return 0; }
+  myWins() { return 0; } enemyWins() { return 0; } lastTaken() { return 0; } lastDealt() { return 0; } enemyPos() { return 2; }
   inSlash() { return false; } inLaser() { return true; } hasOrb() { return false; } enemyDid() { return false; }
   setColor() {} setAntenna() {} setShoulder() {} setWings() {} setFinish() {} setSpikes() {} setVisor() {} setName() {}
 }
 
-// 只留下：機甲、控制、運算、變數、函式積木
-const KEEP = new Set(['mech', 'control', 'operators', 'variables', 'myBlocks']);
-const DROP_BLOCKS = new Set(['control_wait', 'control_wait_until', 'control_start_as_clone', 'control_create_clone_of', 'control_delete_this_clone', 'control_stop']);
+// 只留下在機甲裡有作用的積木；每一類只留能用的那幾塊
+const ALLOW = {
+  motion: ['motion_movesteps', 'motion_xposition'],
+  looks: ['looks_sayforsecs', 'looks_say', 'looks_thinkforsecs', 'looks_think'],
+  events: ['event_whenflagclicked', 'event_whenbroadcastreceived', 'event_broadcast', 'event_broadcastandwait'],
+  sensing: ['sensing_timer'],
+};
+const KEEP = new Set(['mech', 'motion', 'looks', 'events', 'control', 'sensing', 'operators', 'variables', 'myBlocks']);
+const DROP_BLOCKS = new Set(['control_wait', 'control_wait_until', 'control_start_as_clone', 'control_create_clone_of', 'control_delete_this_clone']);
 function filterToolbox(xml) {
   if (!xml || xml.includes('data-mech-filtered')) return null;
   const doc = new DOMParser().parseFromString(xml, 'text/xml');
@@ -67,7 +76,15 @@ function filterToolbox(xml) {
     const id = c.getAttribute('toolboxitemid') || c.getAttribute('id') || '';
     if (id === 'mech') mech = c;
     if (!KEEP.has(id)) { c.remove(); return; }
-    if (id === 'control') [...c.children].forEach(b => { if (b.nodeName === 'block' && DROP_BLOCKS.has(b.getAttribute('type'))) b.remove(); });
+    const allow = ALLOW[id];
+    [...c.children].forEach(b => {
+      if (b.nodeName !== 'block') return;
+      const t = b.getAttribute('type');
+      if ((allow && !allow.includes(t)) || DROP_BLOCKS.has(t)) b.remove();
+    });
+    if (allow) { // 把剩下的積木之間多餘的分隔線清掉
+      let prevSep = true; [...c.children].forEach(b => { const sep = b.nodeName === 'sep' || b.nodeName === 'label'; if (sep && prevSep) b.remove(); prevSep = sep; });
+    }
   });
   if (mech) root.insertBefore(mech, root.firstChild);
   root.setAttribute('data-mech-filtered', '1');

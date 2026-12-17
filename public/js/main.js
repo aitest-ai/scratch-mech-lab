@@ -197,8 +197,10 @@ async function boot() {
   if (token.get()) { try { USER = (await api('me')).user; return afterLogin(); } catch (e) { token.set(null); } }
   showLogin();
 }
+let heroKey = null;
 function rebuildHero() {
   if (!TPL) return;
+  heroKey = JSON.stringify(S.look || null);
   const was = hero; hero = makeMech(TPL, look());
   if (was) { const p = was.root.parent; was.dispose(); if (p) p.add(hero.root); }
   hero.root.position.set(0, 0.14, 0);
@@ -251,6 +253,7 @@ function enterHangar(after) {
   if (AW) endAward();
   mode = 'hangar'; hangar.visible = true; arena.visible = false;
   ['title', 'battle', 'cup', 'pvp', 'events', 'code'].forEach(k => layer(k, false)); layer('hangar'); hideBanner(); B = null;
+  if (JSON.stringify(S.look || null) !== heroKey) rebuildHero();
   if (!hangar.children.includes(hero.root)) hangar.add(hero.root);
   hero.root.position.set(0, 0.14, 0); hero.root.rotation.set(0, 0, 0); Object.assign(hero.pose, { walk: 0, aim: 0, melee: 0, slash: 0, guard: 0, charge: 0, hit: 0, ko: 0, boost: 0 });
   const pt = parts(); SLOTS.forEach(s => hero.setInstalled(s, pt[s] ? 1 : 0));
@@ -286,7 +289,8 @@ async function openCode() {
     projLoading = true;
     if (!STARTER) STARTER = await (await fetch('/projects/starter.json')).text();
     try { await ED.loadProject(PROJECT || STARTER); } catch (e) { console.warn(e); await ED.loadProject(STARTER); toast('上次的程式讀不出來，先換成範例程式', 4000); }
-    ED.editor.onChange = () => { if (projLoading) return; dirtyProj = true; telEdit(); save(10000); };
+    ED.editor.onChange = () => { pvSync(); if (projLoading) return; dirtyProj = true; telEdit(); save(10000); };
+    pvInit(); pvSync(true);
     setTimeout(() => { projLoading = false; }, 800);
     edReady = true; $('codeMsg').textContent = '';
   } catch (e) { $('codeMsg').textContent = e.message; }
@@ -331,13 +335,60 @@ async function upload(quiet) {
     $('upBtn').disabled = false; return true;
   } catch (e) { if (!quiet) codeErr('上傳失敗：' + e.message); $('upBtn').disabled = false; return false; }
 }
-$('lookBtn').onclick = () => {
-  const c = compileNow(); if (!c) return;
-  if (!c.ir.paint.length) { codeErr('先用「當機甲上色」積木幫機甲換顏色，再按這個按鈕。'); return; }
-  const p = new Brain(c.ir, 1).paint(); if (p.err) { codeErr(p.err); return; }
-  S.look = p.look; save(); rebuildHero(); if (dirtyProj) saveNow();
-  enterHangar(() => toast('外觀換好了！按「上傳機甲」同學才看得到', 3500));
-};
+/* ---------- 積木區右邊的機甲預覽：上色積木一改就同步 ---------- */
+let PV = null, pvT = null, pvKey = null;
+function pvInit() {
+  if (PV) return;
+  const canvas = $('pvCanvas');
+  const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.1; r.outputColorSpace = THREE.SRGBColorSpace;
+  const sc = new THREE.Scene();
+  sc.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+  sc.add(new THREE.HemisphereLight(0xbfdfff, 0x202430, 0.6));
+  const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(2, 4, 3); sc.add(key);
+  const rim = new THREE.DirectionalLight(0x52f6ff, 1.3); rim.position.set(-3, 2, -3); sc.add(rim);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(1.15, 48), new THREE.MeshStandardMaterial({ color: 0x141b26, metalness: 0.3, roughness: 0.6 }));
+  floor.rotation.x = -Math.PI / 2; sc.add(floor);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.16, 64), new THREE.MeshBasicMaterial({ color: 0x52f6ff, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.005; sc.add(ring);
+  PV = { r, sc, cam: new THREE.PerspectiveCamera(30, 1, 0.1, 50), mech: null, ang: 0.5, drag: null, w: 0, h: 0 };
+  canvas.onpointerdown = e => { PV.drag = e.clientX; canvas.setPointerCapture(e.pointerId); };
+  canvas.onpointermove = e => { if (PV.drag != null) { PV.ang += (e.clientX - PV.drag) * 0.012; PV.drag = e.clientX; } };
+  canvas.onpointerup = canvas.onpointercancel = () => { PV.drag = null; };
+}
+function pvSetMech(lk) {
+  if (!PV || !TPL) return;
+  if (PV.mech) { PV.sc.remove(PV.mech.root); PV.mech.dispose(); }
+  PV.mech = makeMech(TPL, lk || 'hero'); SLOTS.forEach(s => PV.mech.setInstalled(s, 1));
+  PV.sc.add(PV.mech.root);
+  PV.mech.update(0); PV.mech.root.updateMatrixWorld(true);
+  const bx = new THREE.Box3().setFromObject(PV.mech.root), sz = bx.getSize(new THREE.Vector3());
+  PV.fit = { h: sz.y, w: Math.max(sz.x, sz.z), cy: (bx.min.y + bx.max.y) / 2 };
+}
+function pvSync(now) {
+  clearTimeout(pvT);
+  pvT = setTimeout(() => {
+    if (!ED.editor.vm) return;
+    try {
+      const p = new Brain(compileProject(ED.projectJSON()), 1).paint();
+      const lk = p.look && Object.keys(p.look).length ? p.look : null, key = JSON.stringify(lk);
+      $('pvName').textContent = (lk && lk.name) || '';
+      if (key !== pvKey) { const first = pvKey === null; pvKey = key; pvSetMech(lk); if (!first || lk) { S.look = lk; save(); } }
+    } catch (e) { console.warn(e); }
+  }, now ? 0 : 350);
+}
+function pvFrame(dt) {
+  if (!PV || !PV.mech || innerWidth < 900) return;
+  const c = PV.r.domElement, w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return;
+  if (w !== PV.w || h !== PV.h) { PV.w = w; PV.h = h; PV.r.setSize(w, h, false); PV.cam.aspect = w / h; PV.cam.updateProjectionMatrix(); }
+  PV.mech.update(dt);
+  if (PV.drag == null) PV.ang += dt * 0.35;
+  const f = PV.fit || { h: 2.4, w: 2, cy: 1.1 }, t = Math.tan(PV.cam.fov * Math.PI / 360);
+  const d = Math.max(f.h * 0.56 / t, f.w * 0.5 / (t * PV.cam.aspect)) + f.w * 0.15;
+  PV.cam.position.set(Math.sin(PV.ang) * d, f.cy + f.h * 0.12, Math.cos(PV.ang) * d); PV.cam.lookAt(0, f.cy, 0);
+  PV.r.render(PV.sc, PV.cam);
+}
 
 /* ================= 對戰結果 ================= */
 function finishBattle() {
@@ -909,7 +960,7 @@ let last = performance.now(), clock = 0;
 const spotsPos = {};
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt;
-  if (mode === 'editor' || document.hidden) { requestAnimationFrame(frame); return; }
+  if (mode === 'editor' || document.hidden) { if (mode === 'editor' && !document.hidden) pvFrame(dt); requestAnimationFrame(frame); return; }
   if (mode !== 'battle' && mode !== 'award' && cam.fov !== 34) { cam.fov = 34; cam.updateProjectionMatrix(); }
   if (hero && (mode === 'title' || mode === 'hangar' || mode === 'install' || mode === 'loading')) {
     hero.update(dt);

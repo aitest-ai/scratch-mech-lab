@@ -53,7 +53,7 @@ export const HAT = { turn: 'mech_whenTurn', start: 'mech_whenStart', paint: 'mec
 
 export function compileProject(project) {
   const pj = typeof project === 'string' ? JSON.parse(project) : project;
-  const vars = {}, lists = {}, procs = {}, scripts = { turn: [], start: [], paint: [] }, notes = [];
+  const vars = {}, lists = {}, procs = {}, scripts = { turn: [], start: [], paint: [] }, msgs = {}, notes = [];
   const targets = (pj.targets || []).slice().sort((a, b) => (b.isStage ? 1 : 0) - (a.isStage ? 1 : 0));
   for (const t of targets) {
     for (const [id, v] of Object.entries(t.variables || {})) vars[id] = { name: String(v[0]), init: v[1] };
@@ -132,17 +132,20 @@ export function compileProject(project) {
       if (!b || Array.isArray(b) || !b.topLevel) continue;
       const pos = [t.isStage ? -1 : 0, +b.y || 0, +b.x || 0];
       if (b.opcode === HAT.turn) scripts.turn.push({ pos, body: stack(b.next) });
-      else if (b.opcode === HAT.start) scripts.start.push({ pos, body: stack(b.next) });
+      else if (b.opcode === HAT.start || b.opcode === 'event_whenflagclicked') scripts.start.push({ pos, body: stack(b.next) });
+      else if (b.opcode === 'event_whenbroadcastreceived') { const m = String((field(b, 'BROADCAST_OPTION') || [''])[0]); (msgs[m] = msgs[m] || []).push({ pos, body: stack(b.next) }); }
       else if (b.opcode === HAT.paint) scripts.paint.push({ pos, body: stack(b.next) });
       else if (b.opcode === 'procedures_definition') {
         const proto = get(b.inputs && b.inputs.custom_block && b.inputs.custom_block[1]);
         if (!proto || !proto.mutation) continue;
         procs[proto.mutation.proccode] = { ids: safeJSON(proto.mutation.argumentids, []), names: safeJSON(proto.mutation.argumentnames, []), body: stack(b.next) };
-      } else if (b.opcode && b.opcode.startsWith('event_')) notes.push('「事件」積木在機甲裡不會被觸發，請改用「當回合開始」或「當比賽開始」');
+      } else if (b.opcode && /^event_when/.test(b.opcode)) notes.push('這個「事件」積木在機甲裡不會被觸發，請改用「當回合開始」或「當綠旗被點擊」');
     }
   }
   for (const k of Object.keys(scripts)) scripts[k] = scripts[k].sort((a, b) => a.pos[0] - b.pos[0] || a.pos[1] - b.pos[1] || a.pos[2] - b.pos[2]).map(s => s.body);
-  const ir = { v: 1, vars, lists, procs, turn: scripts.turn, start: scripts.start, paint: scripts.paint };
+  const order = a => a.sort((x, y) => x.pos[0] - y.pos[0] || x.pos[1] - y.pos[1] || x.pos[2] - y.pos[2]).map(z => z.body);
+  for (const k of Object.keys(msgs)) msgs[k] = order(msgs[k]);
+  const ir = { v: 1, vars, lists, procs, msgs, turn: scripts.turn, start: scripts.start, paint: scripts.paint };
   ir.stats = blockStats(ir);
   ir.notes = [...new Set(notes)];
   return ir;
@@ -159,9 +162,9 @@ export function blockStats(ir) {
     if (n.i) Object.values(n.i).forEach(walk);
     if (n.s1) walk(n.s1); if (n.s2) walk(n.s2);
   };
-  walk(ir.turn); walk(ir.start); Object.values(ir.procs || {}).forEach(p => walk(p.body));
+  walk(ir.turn); walk(ir.start); Object.values(ir.procs || {}).forEach(p => walk(p.body)); Object.values(ir.msgs || {}).forEach(walk);
   const has = re => Object.keys(c.ops).some(k => re.test(k));
-  c.concepts = { 順序: c.total > 0, 重複: has(/^control_(repeat|forever|repeat_until)/), 如果: has(/^control_if$/), 如果否則: has(/^control_if_else/), 條件組合: has(/^operator_(and|or|not)/), 變數: has(/^data_(set|change)variable/), 清單: has(/^data_.*list/), 自訂積木: has(/^procedures_call/) };
+  c.concepts = { 順序: c.total > 0, 重複: has(/^control_(repeat|forever|repeat_until)/), 如果: has(/^control_if$/), 如果否則: has(/^control_if_else/), 條件組合: has(/^operator_(and|or|not)/), 變數: has(/^data_(set|change)variable/), 清單: has(/^data_.*list/), 自訂積木: has(/^procedures_call/), 廣播: has(/^event_broadcast/) };
   c.hats = { turn: (ir.turn || []).length, start: (ir.start || []).length };
   return c;
 }
@@ -188,7 +191,8 @@ export class Brain {
   decide(ctx) {
     this.ctx = ctx; this.act = null; this.say = null; this.steps = 0; this.err = null; this.warn = null;
     if (this.ir && this.ir.npc) { const r = this.ir.npc(ctx, this.npcMem, this.rand); this.act = r.act || 'idle'; this.say = r.say || null; this.steps = 3; return this.result(); }
-    for (const s of this.ir.turn || []) { if (this.act) break; this.runScript(s, null, 'turn'); }
+    this.halt = false;
+    for (const s of this.ir.turn || []) { if (this.act || this.halt) break; this.runScript(s, null, 'turn'); }
     return this.result();
   }
   result() { return { act: this.act || 'idle', say: this.say, steps: this.steps, err: this.err, warn: this.warn }; }
@@ -218,7 +222,15 @@ export class Brain {
       case 'control_repeat_until': { let g = 0; while (!toBool(ev('CONDITION'))) { this.exec(n.s1 || [], fr, phase); this.tick(); if (++g > 10000) break; } return; }
       case 'control_while': { let g = 0; while (toBool(ev('CONDITION'))) { this.exec(n.s1 || [], fr, phase); this.tick(); if (++g > 10000) break; } return; }
       case 'control_forever': for (;;) { this.exec(n.s1 || [], fr, phase); this.tick(); }
-      case 'control_stop': throw new Stop('stop');
+      case 'control_stop': { const opt = String(n.f && n.f.STOP_OPTION || ''); if (opt === 'all') this.halt = true; throw new Stop(opt === 'other scripts in sprite' ? 'noop' : 'stop'); }
+      case 'event_broadcast': case 'event_broadcastandwait': {
+        const m = toStr(ev('BROADCAST_INPUT')), L = (this.ir.msgs || {})[m] || [];
+        if ((fr.depth || 0) > 20) throw new Stop('limit');
+        for (const body of L) { if (this.halt) break; try { this.exec(body, { args: {}, depth: (fr.depth || 0) + 1 }, phase); } catch (e) { if (!(e instanceof Stop) || (e.kind !== 'stop' && e.kind !== 'noop')) throw e; if (this.halt) throw e; } if (this.act && phase === 'turn') throw new Stop('act'); }
+        return;
+      }
+      case 'motion_movesteps': { const k = toNum(ev('STEPS')); if (phase === 'turn' && k !== 0) { this.act = k > 0 ? 'forward' : 'back'; throw new Stop('act'); } return; }
+      case 'looks_say': case 'looks_sayforsecs': case 'looks_think': case 'looks_thinkforsecs': this.say = toStr(ev('MESSAGE')).slice(0, 40); return;
       case 'control_wait': case 'control_wait_until': return;
       case 'data_setvariableto': this.mem[n.f.VARIABLE] = this.ev(I.VALUE, fr); return;
       case 'data_changevariableby': this.mem[n.f.VARIABLE] = toNum(this.mem[n.f.VARIABLE]) + toNum(ev('VALUE')); return;
@@ -294,6 +306,13 @@ export class Brain {
       case 'mech_myLast': return ACT_NAME[C.myLast] || '無';
       case 'mech_turn': return C.turn;
       case 'mech_round': return C.round;
+      case 'mech_myPos': case 'motion_xposition': return C.behind;
+      case 'mech_enemyPos': return C.enBehind;
+      case 'mech_lastTaken': return C.lastTaken || 0;
+      case 'mech_lastDealt': return C.lastDealt || 0;
+      case 'mech_myWins': return C.myWins || 0;
+      case 'mech_enemyWins': return C.enWins || 0;
+      case 'sensing_timer': return C.turn;
       case 'mech_behind': return C.behind;
       case 'mech_orbDistance': return C.orb == null ? 0 : C.orb;
       case 'mech_hasOrb': return C.orb != null;
@@ -351,7 +370,8 @@ export function battle(a, b, seed) {
         const me = P[i], en = P[1 - i], dir = i === 0 ? 1 : -1;
         const behind = Math.round(i === 0 ? me.pos : R.CELLS - me.pos);
         const orbRel = orb === null ? null : Math.round((orb - me.pos) * dir);
-        return brains[i].decide({ dist, myHp: me.hp, enHp: en.hp, myEn: me.en, enEn: en.en, enLast: en.last, myLast: me.last, turn: t, round: r + 1, behind, orb: orbRel });
+        const enBehind = Math.round(i === 0 ? R.CELLS - en.pos : en.pos);
+        return brains[i].decide({ dist, myHp: me.hp, enHp: en.hp, myEn: me.en, enEn: en.en, enLast: en.last, myLast: me.last, turn: t, round: r + 1, behind, enBehind, orb: orbRel, lastTaken: me.taken || 0, lastDealt: en.taken || 0, myWins: wins[i], enWins: wins[1 - i] });
       });
       const out = [0, 1].map(i => ({ act: dec[i].act, steps: dec[i].steps, err: dec[i].err || dec[i].warn || null, say: dec[i].say, dmg: 0, hit: null, note: null }));
       dec.forEach((d, i) => { rSteps[i] += d.steps; });
@@ -389,7 +409,7 @@ export function battle(a, b, seed) {
         if (out[j].act === 'charge') { k += R.CHARGE_WEAK; out[j].fx = 'crit'; }
         dmg[j] += k; if (out[j].hit !== 'recoil') out[j].hit = a === 'laser' ? 'laser' : 'punch';
       });
-      [0, 1].forEach(i => { P[i].raw = P[i].hp - dmg[i]; P[i].hp = Math.max(0, P[i].raw); out[i].dmg = dmg[i]; });
+      [0, 1].forEach(i => { P[i].raw = P[i].hp - dmg[i]; P[i].hp = Math.max(0, P[i].raw); out[i].dmg = dmg[i]; P[i].taken = dmg[i]; });
       // 5. 充能
       [0, 1].forEach(i => { if (out[i].act === 'charge') P[i].en = Math.min(R.EN_MAX, P[i].en + R.CHARGE_GAIN); });
       [0, 1].forEach(i => { P[i].last = out[i].act; });

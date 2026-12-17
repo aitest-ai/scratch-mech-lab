@@ -122,7 +122,11 @@ code,textarea,pre,.mono{font-family:var(--mono);font-variant-ligatures:none!impo
 #codeMsg{position:absolute;left:12px;right:12px;top:60px;z-index:3;font-size:14px;pointer-events:none;text-shadow:0 1px 3px #fff}
 #codeMsg span{display:inline-block;background:#0e131bee;padding:6px 12px;border:1px solid var(--line);text-shadow:none;pointer-events:auto}
 #codeMsg:empty{display:none}
-#edSlot{position:absolute;left:0;right:0;top:56px;bottom:0}
+#edSlot{position:absolute;left:0;right:300px;top:56px;bottom:0}
+#mechPv{position:absolute;right:0;top:56px;bottom:0;width:300px;background:radial-gradient(ellipse at 50% 72%,#1a3550,#0b0f16 72%);border-left:1px solid var(--line)}
+#pvCanvas{width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+#pvName{position:absolute;left:0;right:0;bottom:16px;text-align:center;font:700 20px var(--hud);color:var(--ink);text-shadow:0 2px 8px #000;pointer-events:none}
+@media(max-width:900px){#mechPv{display:none}#edSlot{right:0}}
 #scratchHost{width:100%;height:100%}
 #rules{position:absolute;right:12px;top:64px;width:min(360px,calc(100vw - 24px));max-height:calc(100% - 80px);overflow:auto;padding:14px 18px;display:none;z-index:5;font-size:14px}
 #rules.on{display:block}
@@ -165,13 +169,13 @@ code,textarea,pre,.mono{font-family:var(--mono);font-variant-ligatures:none!impo
     <label for="opSel">試跑對手</label><select id="opSel"></select>
     <button class="btn hot" id="runBtn">試跑</button>
     <button class="btn" id="upBtn">上傳機甲</button>
-    <button class="btn ghost" id="lookBtn">看外觀</button>
     <span class="sp"></span>
     <button class="btn ghost" id="ruleBtn">規則</button>
     <button class="btn ghost" id="codeBack">回機庫</button>
   </div>
   <div id="codeMsg"></div>
   <div id="edSlot"></div>
+  <div id="mechPv"><canvas id="pvCanvas"></canvas><div id="pvName"></div></div>
   <div class="pn pe" id="rules">
     <h3>每一回合</h3>
     <ul><li>「當回合開始」下面的積木從上往下跑，跑到第一個動作積木，就是這回合的動作。</li><li>「當比賽開始」在每一局開始時跑一次，可以用來設定變數。</li></ul>
@@ -185,6 +189,15 @@ code,textarea,pre,.mono{font-family:var(--mono);font-variant-ligatures:none!impo
     </ul>
     <h3>比賽</h3>
     <ul><li>生命 12，三戰兩勝，一局最多 30 回合，時間到比生命。</li><li>每 6 回合場上會出現能量球，走到上面能量 +3。</li><li>一回合最多跑 400 塊積木。</li></ul>
+    <h3>也能用的 Scratch 積木</h3>
+    <ul>
+      <li><b>移動 1 點</b>＝前進，<b>移動 -1 點</b>＝後退。</li>
+      <li><b>說／想</b>：機甲頭上會出現對話框。</li>
+      <li><b>當綠旗被點擊</b>＝當比賽開始。</li>
+      <li><b>廣播訊息</b>：去跑「當收到訊息」下面的積木，可以把程式分段寫。</li>
+      <li><b>x 座標</b>＝背後的空間，<b>計時器</b>＝回合數。</li>
+      <li><b>停止 全部</b>：這回合不再往下跑。</li>
+    </ul>
   </div>
 </section>
 
