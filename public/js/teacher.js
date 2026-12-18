@@ -401,14 +401,27 @@ function drawAcc() {
 }
 $('agrp').onchange = drawAcc;
 $('alist').onclick = async e => {
-  const t = e.target.closest('button'); if (!t) return;
+  const t = e.target.closest('button'); if (!t || t.dataset.ok || t.dataset.no) return;
   try {
-    if (t.dataset.rpw) {
-      const r = ACC.rows.find(x => x.id === +t.dataset.rpw), pw = prompt(`幫 ${r.name}（${r.login}）設定新密碼（至少 4 個字）`, genPw()); if (!pw) return;
-      await api('t/accounts/op', { id: r.id, op: 'reset', pw }); NEWACC = [{ login: r.login, name: r.name, pw, cls: r.cls }]; showNew('已重設密碼：');
+    if (t.dataset.rpw || t.dataset.ren) { // 在表格裡直接輸入（不用瀏覽器的小彈出框）
+      const r = ACC.rows.find(x => x.id === +(t.dataset.rpw || t.dataset.ren)), pwMode = !!t.dataset.rpw, td = t.closest('td');
+      td.innerHTML = `<input class="mono" value="${esc(pwMode ? genPw() : r.name)}" style="width:130px" ${pwMode ? 'autocomplete="off" spellcheck="false" lang="en"' : ''}> <button class="btn sm hot" data-ok="1">確定</button> <button class="btn sm ghost" data-no="1">取消</button><div class="msg bad" style="margin:4px 0 0"></div>`;
+      const inp = td.querySelector('input'); inp.focus(); inp.select();
+      const go = async () => {
+        const v = inp.value.trim(), m = td.querySelector('.msg');
+        if (pwMode && !/^[\x21-\x7e]{4,30}$/.test(v.normalize('NFKC'))) { m.textContent = '密碼請用 4～30 個英文字母或數字（請切成英文輸入）'; return; }
+        try {
+          if (pwMode) { await api('t/accounts/op', { id: r.id, op: 'reset', pw: v }); NEWACC = [{ login: r.login, name: r.name, pw: v.normalize('NFKC').toLowerCase(), cls: r.cls }]; showNew(`已重設 ${r.name} 的密碼：`); $('anew').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+          else await api('t/accounts/op', { id: r.id, op: 'rename', name: v });
+          await loadRoster(); loadStudents();
+        } catch (er) { m.textContent = er.message; }
+      };
+      td.querySelector('[data-ok]').onclick = e2 => { e2.stopPropagation(); go(); };
+      td.querySelector('[data-no]').onclick = e2 => { e2.stopPropagation(); drawAcc(); };
+      inp.onkeydown = e2 => { if (e2.key === 'Enter') go(); if (e2.key === 'Escape') drawAcc(); };
+      return;
     }
     if (t.dataset.act) { await api('t/accounts/op', { id: +t.dataset.act, op: 'active', active: +t.dataset.v }); await loadRoster(); loadStudents(); }
-    if (t.dataset.ren) { const r = ACC.rows.find(x => x.id === +t.dataset.ren), n = prompt('新的姓名', r.name); if (!n) return; await api('t/accounts/op', { id: r.id, op: 'rename', name: n }); await loadRoster(); loadStudents(); }
     if (t.dataset.rmg && confirm(`確定停用「${t.dataset.rmg}」全部的學生帳號？（作品和紀錄會保留）`)) { await api('t/group/remove', { cls: t.dataset.rmg }); await loadRoster(); loadStudents(); }
   } catch (er) { alert(er.message); }
 };
@@ -419,7 +432,7 @@ $('agen').onclick = () => {
 };
 $('ago').onclick = async () => {
   const cls = $('acls').value.trim(); if (!cls) { $('amsg').className = 'msg bad'; $('amsg').textContent = '請填組別'; return; }
-  const rows = $('atxt').value.split('\n').map(l => l.trim().split(/[\s,，\t]+/).filter(Boolean)).filter(p => p.length).map(p => ({ login: p[0], name: p[1] || p[0], pw: p[2] || genPw(), cls }));
+  const rows = $('atxt').value.split('\n').map(l => l.trim().split(/[\s,，\t]+/).filter(Boolean)).filter(p => p.length).map(p => ({ login: p[0], name: p[1] || p[0], pw: (p[2] || genPw()).normalize('NFKC').toLowerCase(), cls }));
   if (!rows.length) { $('amsg').className = 'msg bad'; $('amsg').textContent = '還沒有要建立的帳號'; return; }
   $('ago').disabled = true;
   try { const r = await api('t/accounts/create', { cls, rows }); NEWACC = rows; showNew(`已建立 ${r.n} 個帳號。密碼只會顯示這一次，請先列印或下載：`); $('atxt').value = ''; await loadRoster(); loadStudents(); }

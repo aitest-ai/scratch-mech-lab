@@ -16,6 +16,9 @@ const elo = (ra, rb, win) => 24 * ((win ? 1 : 0) - 1 / (1 + Math.pow(10, (rb - r
 const pub = u => ({ id: u.id, role: u.role, name: u.name, cls: u.cls, seat: u.seat, login: u.login });
 const day = () => new Date(now() + 8 * 3600e3).toISOString().slice(0, 10);
 const MAXPROJ = 400000;
+// 學生密碼：全形轉半形、去掉前後空白、不分大小寫（避免中文輸入法、大寫鎖定造成打不進去）
+const stuPw = pw => String(pw ?? '').normalize('NFKC').trim().toLowerCase();
+const PW_OK = /^[\x21-\x7e]{4,30}$/;
 
 export default {
   async fetch(req, env) {
@@ -36,14 +39,17 @@ async function api(req, env, url, p) {
   /* ---------- 不用登入 ---------- */
   if (p === 'login') {
     // 學生、老師、管理員都用 帳號＋密碼 登入；學生帳號由老師開
-    const login = String(body.login || '').trim().toLowerCase();
+    const login = String(body.login || '').normalize('NFKC').trim().toLowerCase();
     let u = await first('SELECT * FROM users WHERE login=?', login);
     if (!u && login === 'admin' && env.ADMIN_PASSWORD && body.pw === env.ADMIN_PASSWORD) {
       const salt = tok(8);
       await run("INSERT INTO users (role, login, name, pw_hash, salt, created_at) VALUES ('admin','admin','系統管理員',?,?,?)", await hash(body.pw, salt), salt, now());
       u = await first("SELECT * FROM users WHERE login='admin'");
     }
-    if (!u || !u.active || !u.pw_hash || u.pw_hash !== await hash(String(body.pw || ''), u.salt)) return fail('帳號或密碼不對', 401);
+    const raw = String(body.pw || '');
+    const tries = u && u.role === 'student' ? [stuPw(raw), raw, raw.normalize('NFKC').trim()] : [raw];
+    let ok = false; if (u && u.active && u.pw_hash) for (const t of tries) if (u.pw_hash === await hash(t, u.salt)) { ok = true; break; }
+    if (!ok) return fail(u && !u.active ? '這個帳號已經停用，請找老師' : '帳號或密碼不對', 401);
     const t = tok();
     await run('INSERT INTO sessions (token, user_id, created_at, last_at) VALUES (?,?,?,?)', t, u.id, now(), now());
     return json({ token: t, user: pub(u), now: now() });
@@ -240,9 +246,9 @@ async function api(req, env, url, p) {
     if (owner && me.role !== 'admin' && owner.owner_id !== me.id) return fail('這個組別屬於別的老師，請換一個名稱');
     const list = (body.rows || []).slice(0, 200), bad = [], seen = new Set();
     for (const r of list) {
-      r.login = String(r.login || '').trim().toLowerCase(); r.name = String(r.name || r.login).trim().slice(0, 20); r.pw = String(r.pw || '');
+      r.login = String(r.login || '').normalize('NFKC').trim().toLowerCase(); r.name = String(r.name || r.login).trim().slice(0, 20); r.pw = stuPw(r.pw);
       if (!/^[a-z0-9_.-]{2,30}$/.test(r.login)) bad.push(`${r.login || '（空白）'}：帳號請用 2～30 個英文小寫或數字`);
-      else if (r.pw.length < 4) bad.push(`${r.login}：密碼至少 4 個字`);
+      else if (!PW_OK.test(r.pw)) bad.push(`${r.login}：密碼請用 4～30 個英文字母或數字（不能有中文、注音或空白）`);
       else if (seen.has(r.login)) bad.push(`${r.login}：重複了`);
       seen.add(r.login);
     }
@@ -258,7 +264,7 @@ async function api(req, env, url, p) {
   }
   if (p === 't/accounts/op') {
     const u = await canSee(int(body.id)); if (!u) return fail('找不到這個學生帳號');
-    if (body.op === 'reset') { const pw = String(body.pw || ''); if (pw.length < 4) return fail('密碼至少 4 個字'); const salt = tok(8); await run('UPDATE users SET pw_hash=?, salt=? WHERE id=?', await hash(pw, salt), salt, u.id); await run('DELETE FROM sessions WHERE user_id=?', u.id); return json({ ok: true }); }
+    if (body.op === 'reset') { const pw = stuPw(body.pw); if (!PW_OK.test(pw)) return fail('密碼請用 4～30 個英文字母或數字（不能有中文、注音或空白）'); const salt = tok(8); await run('UPDATE users SET pw_hash=?, salt=? WHERE id=?', await hash(pw, salt), salt, u.id); await run('DELETE FROM sessions WHERE user_id=?', u.id); return json({ ok: true }); }
     if (body.op === 'active') { await run('UPDATE users SET active=? WHERE id=?', body.active ? 1 : 0, u.id); if (!body.active) await run('DELETE FROM sessions WHERE user_id=?', u.id); return json({ ok: true }); }
     if (body.op === 'rename') { await run('UPDATE users SET name=? WHERE id=?', String(body.name || u.name).trim().slice(0, 20), u.id); return json({ ok: true }); }
     return fail('沒有這個功能');
