@@ -1,6 +1,9 @@
 // 和後端溝通：登入權杖存在這台瀏覽器
-const TK = 'sml.token';
-export const token = { get: () => { try { return localStorage.getItem(TK); } catch (e) { return null; } }, set: t => { try { t ? localStorage.setItem(TK, t) : localStorage.removeItem(TK); } catch (e) {} } };
+// 學生畫面和教師後台各存各的，同一台電腦可以同時登入老師和學生
+export const TEACHER_KEY = 'sml.ttoken';
+let TK = location.pathname.startsWith('/teacher') ? TEACHER_KEY : 'sml.token';
+const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} } };
+export const token = { get: () => ls.get(TK), set: t => ls.set(TK, t), use: k => { TK = k; }, peek: k => ls.get(k) };
 let skew = 0; // 伺服器時間 - 本機時間
 export const serverNow = () => Date.now() + skew;
 export async function api(path, body, opt = {}) {

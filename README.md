@@ -13,7 +13,7 @@
   - `js/teacher.js`：教師後台（學生總覽、個別歷程與每一版積木、淘汰賽主控台、成績、班級名單、帳號）
   - `projects/starter.json`：學生的起始作品（`node tools/make-starter.mjs` 產生）
 - `worker/`：API（Cloudflare Worker + D1），`/api/*` 由 Vercel 轉過去
-- 帳號：系統管理員（`admin`，密碼在 Worker 的 `ADMIN_PASSWORD`）建立老師帳號；老師匯入班級名單 PDF；學生選班級、選名字，密碼是 thes＋學號。
+- 帳號：系統管理員（`admin`，密碼在 Worker 的 `ADMIN_PASSWORD`）建立老師帳號；老師在後台「學生帳號」開學生的帳號密碼（可批次產生、列印帳號卡），學生用帳號密碼登入。
 
 ## 對戰規則
 

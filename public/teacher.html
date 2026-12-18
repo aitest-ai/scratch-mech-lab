@@ -87,25 +87,28 @@ textarea{background:#0b1018;border:1px solid var(--line);border-radius:6px;paddi
 
   <section class="tab" id="t-grades">
     <div class="card"><h2>成績配比</h2><div class="row" id="wts"></div>
-      <div class="row" style="margin-top:10px"><label>班級 <select id="gCls"><option value="">全部班級</option></select></label><label>淘汰賽 <select id="gEv"></select></label><button class="btn" id="gCalc">重新計算</button><button class="btn ghost" id="gCsv">下載 CSV</button><span class="msg" id="gmsg"></span></div>
+      <div class="row" style="margin-top:10px"><label>組別 <select id="gCls"><option value="">全部組別</option></select></label><label>淘汰賽 <select id="gEv"></select></label><button class="btn" id="gCalc">重新計算</button><button class="btn ghost" id="gCsv">下載 CSV</button><span class="msg" id="gmsg"></span></div>
       <p class="mute">訓練＝過關數；歷程＝試跑次數（30 次滿分）40%、編輯時間（120 分滿分）30%、用到的概念 30%；PVP＝場數 50%＋排名 50%；創意＝有幫機甲上色 50%＋用到變數、清單、自訂積木 50%。</p></div>
     <div class="card" style="overflow:auto"><table id="gtbl"></table></div>
   </section>
 
   <section class="tab" id="t-roster">
-    <div class="card"><h2>目前的班級</h2><div id="rlist"></div></div>
-    <div class="card"><h2>匯入一個班</h2>
-      <div class="row"><input id="rcls" placeholder="班級名稱，例如 五年一班"><label>學校班級名單 PDF：<input type="file" id="rpdf" accept="application/pdf"></label></div>
-      <p class="mute">也可以把名單貼進下面的框框，每行一位：座號 姓名 學號。同名的班級會整班取代。學生登入時選自己的名字，密碼是 thes＋學號。</p>
-      <textarea id="rtxt" placeholder="1 王小明 113001&#10;2 李小華 113002"></textarea>
-      <div id="rprev"></div><div class="row" style="margin-top:8px"><button class="btn hot" id="rgo">匯入</button><span class="msg" id="rmsg"></span></div></div>
+    <div class="card"><h2>開學生帳號</h2>
+      <div class="row"><label>組別 <input id="acls" list="aclsList" placeholder="例如 五年一班、機甲社"></label><datalist id="aclsList"></datalist></div>
+      <p class="mute">一行一位：帳號　姓名　密碼。姓名、密碼可以不填，密碼沒填會自動產生。帳號用英文小寫或數字，全站不能重複。</p>
+      <div class="row"><span class="mute">快速產生帳號：</span><label>開頭 <input id="apre" value="mech" style="width:90px"></label><label>從 <input id="afrom" type="number" value="1" min="1" style="width:70px"></label><label>到 <input id="ato" type="number" value="10" min="1" style="width:70px"></label><button class="btn ghost" id="agen">產生</button></div>
+      <textarea id="atxt" placeholder="mech01 王小明&#10;mech02 李小華 abcd1234"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn hot" id="ago">建立帳號</button><span class="msg" id="amsg" style="white-space:pre-line"></span></div>
+      <div id="anew"></div>
+    </div>
+    <div class="card"><div class="row"><h2 style="margin:0">學生帳號</h2><span class="sp"></span><select id="agrp"></select></div><div id="alist" style="margin-top:8px"></div></div>
   </section>
 
   <section class="tab" id="t-admin">
     <div class="card"><h2>我的密碼</h2><div class="row"><input id="pwold" type="password" placeholder="舊密碼"><input id="pwnew" type="password" placeholder="新密碼（至少 6 字）"><button class="btn" id="pwgo">更新</button><span class="msg" id="pwmsg"></span></div></div>
     <div id="adm" hidden>
       <div class="card"><h2>新增老師</h2><div class="row"><input id="nlogin" placeholder="帳號（英文小寫）"><input id="nname" placeholder="姓名，例如 王老師"><input id="npw" placeholder="初始密碼（至少 6 字）"><button class="btn hot" id="nadd">新增</button></div><div class="msg" id="nmsg"></div></div>
-      <div class="grid2"><div class="card"><h2>老師帳號</h2><table id="ttbl"></table></div><div class="card"><h2>班級的負責老師</h2><p class="mute">老師只看得到自己負責的班級。</p><table id="ctbl"></table></div></div>
+      <div class="grid2"><div class="card"><h2>老師帳號</h2><table id="ttbl"></table></div><div class="card"><h2>組別的負責老師</h2><p class="mute">老師只看得到自己負責的組別。</p><table id="ctbl"></table></div></div>
     </div>
   </section>
 </main>

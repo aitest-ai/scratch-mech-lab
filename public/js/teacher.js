@@ -23,7 +23,7 @@ const opName = o => OPN[o] || o.replace(/^[a-z]+_/, '');
 let ME = null, OV = null;
 
 /* ---------- 登入與分頁 ---------- */
-const TABS = [['students', '學生總覽'], ['detail', '個別歷程'], ['events', '正式淘汰賽'], ['grades', '成績'], ['roster', '班級名單'], ['admin', '帳號']];
+const TABS = [['students', '學生總覽'], ['detail', '個別歷程'], ['events', '正式淘汰賽'], ['grades', '成績'], ['roster', '學生帳號'], ['admin', '帳號']];
 function tab(k) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 't-' + k));
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.t === k));
@@ -46,7 +46,7 @@ $('out').onclick = async () => { await api('logout', {}).catch(() => {}); token.
 let sortK = 'seat', sortD = 1;
 async function loadStudents() {
   OV = await api('t/overview');
-  $('cls').innerHTML = '<option value="">全部班級</option>' + OV.classes.map(c => `<option>${esc(c)}</option>`).join('');
+  $('cls').innerHTML = '<option value="">全部組別</option>' + OV.classes.map(c => `<option>${esc(c)}</option>`).join('');
   renderStudents();
 }
 $('reload').onclick = loadStudents; $('q').oninput = () => renderStudents(); $('cls').onchange = () => renderStudents();
@@ -59,8 +59,8 @@ function renderStudents() {
   const all = OV.students;
   $('kpi').innerHTML = [['學生', all.length], ['已上傳機甲', all.filter(s => s.ready).length], ['訓練全破', all.filter(s => s.cleared.length >= TRAINING.length).length], ['今天有動作', all.filter(s => s.updated_at > Date.now() - 864e5).length]].map(([n, v]) => `<div><span class="mute">${n}</span><b>${v}</b></div>`).join('');
   const th = (k, n, cl = '') => `<th data-k="${k}" class="${cl}">${n}${sortK === k ? (sortD > 0 ? ' ▲' : ' ▼') : ''}</th>`;
-  $('stbl').innerHTML = `<tr>${th('seat', '班級座號')}${th('name', '姓名')}${th('train', '訓練')}${th('con', '用到的概念')}${th('ver', '上傳', 'num')}${th('rating', 'PVP', 'num')}${th('tests', '試跑', 'num')}${th('time', '編輯（分）', 'num')}${th('seen', '最後存檔')}<th></th></tr>` +
-    rows.map(s => `<tr><td>${esc(s.cls)} ${s.seat} 號</td><td>${esc(s.name)}</td>
+  $('stbl').innerHTML = `<tr>${th('seat', '組別・帳號')}${th('name', '姓名')}${th('train', '訓練')}${th('con', '用到的概念')}${th('ver', '上傳', 'num')}${th('rating', 'PVP', 'num')}${th('tests', '試跑', 'num')}${th('time', '編輯（分）', 'num')}${th('seen', '最後存檔')}<th></th></tr>` +
+    rows.map(s => `<tr><td>${esc(s.cls)}<br><span class="mute mono">${esc(s.login || '')}</span></td><td>${esc(s.name)}</td>
       <td><div class="bar" style="width:90px"><i style="width:${s.cleared.length / TRAINING.length * 100}%"></i></div><span class="mute">${s.cleared.length}/${TRAINING.length}</span></td>
       <td>${conceptsOf(s).map(x => `<span class="tag">${x}</span>`).join('') || '<span class="mute">–</span>'}</td>
       <td class="num">${s.ver ? '第 ' + s.ver + ' 版' : '–'}</td>
@@ -93,7 +93,7 @@ async function openDetail(id) {
     return `<details class="ver"><summary><span class="mono mute">#${i + 1}</span><span>${fmt(v.created_at)}</span>${gap != null ? `<span class="mute">（距上一版 ${gap < 120 ? gap + ' 秒' : Math.round(gap / 60) + ' 分'}）</span>` : ''}<span>${kind}</span>${res(v)}<span class="mute">${v.stats ? v.stats.total + ' 塊積木' : ''}</span></summary>
       <div><div style="margin:4px 0">${prev ? '和上一版比：' + opsDiff(prev.stats, v.stats) : '第一版'}</div><div>${v.stats ? CONCEPTS.filter(c => v.stats.concepts && v.stats.concepts[c]).map(c => `<span class="tag">${c}</span>`).join('') : ''}</div><button class="btn sm" data-view="${v.id}">看這一版的積木</button></div></details>`;
   }).reverse().join('');
-  $('detail').innerHTML = `<div class="card"><div class="row"><h2 style="margin:0">${esc(u.name)} <span class="mute">${esc(u.cls)} ${u.seat} 號</span></h2><span class="sp"></span>${d.project ? '<button class="btn" id="viewCur">看目前的程式</button>' : ''}</div>
+  $('detail').innerHTML = `<div class="card"><div class="row"><h2 style="margin:0">${esc(u.name)} <span class="mute">${esc(u.cls)}・${esc(u.login || '')}</span></h2><span class="sp"></span>${d.project ? '<button class="btn" id="viewCur">看目前的程式</button>' : ''}</div>
     <div class="kpi" style="margin-top:10px"><div><span class="mute">編輯時間</span><b>${mins(sum('active_ms'))} 分</b></div><div><span class="mute">修改次數</span><b>${sum('edits')}</b></div><div><span class="mute">試跑</span><b>${sum('tests')} 次</b></div><div><span class="mute">上傳</span><b>${sum('uploads')} 次</b></div><div><span class="mute">訓練</span><b>${cleared.length}/${TRAINING.length}</b></div><div><span class="mute">PVP</span><b>${d.loadout && d.loadout.ready ? Math.round(d.loadout.rating) : '–'}</b></div></div>
     <p class="mute" style="margin:8px 0 0">訓練過關：${TRAINING.map((t, i) => `<span class="tag ${cleared.includes(t.npc) ? 'add' : ''}">${i + 1}. ${esc(NPCS[t.npc].name)}</span>`).join('')}</p></div>
     <div class="grid2"><div class="card"><h2>程式版本（${vs.length}）</h2>${verHtml || '<p class="mute">還沒有試跑或上傳</p>'}</div>
@@ -341,6 +341,7 @@ let SET = null, GRADES = [];
 async function calcGrades() {
   if (!OV) await loadStudents();
   if (!SET) SET = await api('t/settings');
+  { const sel = $('gCls'), cur = sel.value; sel.innerHTML = '<option value="">全部組別</option>' + OV.classes.map(c => `<option>${esc(c)}</option>`).join(''); sel.value = cur; }
   await loadEvents();
   const W = Object.assign({}, W0, SET.g_weights || {}), ADJ = SET.g_adjust || {};
   $('wts').innerHTML = Object.keys(W0).map(k => `<label>${WN[k]} <input type="number" min="0" max="100" value="${W[k]}" data-w="${k}" style="width:64px">%</label>`).join('') + `<span class="mute" id="wsum"></span><button class="btn sm" id="wsave">儲存配比</button>`;
@@ -363,8 +364,8 @@ async function calcGrades() {
     const total = Object.keys(W0).reduce((a, k) => a + parts[k] * W[k] / 100, 0) + adj;
     return { s, parts, pl, adj, con, note: ADJ[s.id] ? ADJ[s.id].note || '' : '', total: Math.max(0, Math.min(100, total)) };
   });
-  $('gtbl').innerHTML = `<tr><th>班級座號</th><th>姓名</th>${Object.keys(W0).map(k => `<th class="num">${WN[k]}</th>`).join('')}<th class="num">淘汰賽名次</th><th>老師調整</th><th class="num">總分</th></tr>` +
-    GRADES.map(g => `<tr><td>${esc(g.s.cls)} ${g.s.seat}</td><td>${esc(g.s.name)}</td>${Object.keys(W0).map(k => `<td class="num">${Math.round(g.parts[k])}</td>`).join('')}<td class="num">${g.pl || '–'}</td>
+  $('gtbl').innerHTML = `<tr><th>組別・帳號</th><th>姓名</th>${Object.keys(W0).map(k => `<th class="num">${WN[k]}</th>`).join('')}<th class="num">淘汰賽名次</th><th>老師調整</th><th class="num">總分</th></tr>` +
+    GRADES.map(g => `<tr><td>${esc(g.s.cls)}・<span class="mono">${esc(g.s.login || '')}</span></td><td>${esc(g.s.name)}</td>${Object.keys(W0).map(k => `<td class="num">${Math.round(g.parts[k])}</td>`).join('')}<td class="num">${g.pl || '–'}</td>
       <td><input type="number" step="1" value="${g.adj || ''}" data-adj="${g.s.id}" style="width:60px" placeholder="±"> <input value="${esc(g.note)}" data-note="${g.s.id}" style="width:140px" placeholder="原因"></td><td class="num"><b>${g.total.toFixed(1)}</b></td></tr>`).join('');
 }
 $('gCalc').onclick = calcGrades; $('gEv').onchange = calcGrades; $('gCls').onchange = calcGrades;
@@ -376,58 +377,69 @@ $('gtbl').onchange = async e => {
 };
 $('gCsv').onclick = () => {
   const W = Object.assign({}, W0, (SET && SET.g_weights) || {});
-  const head = ['班級', '座號', '姓名', ...Object.keys(W0).map(k => `${WN[k]}（${W[k]}%）`), '淘汰賽名次', '老師調整', '調整原因', '總分', '訓練過關', '用到的概念', '試跑次數', '編輯分鐘', 'PVP 積分', 'PVP 場數'];
+  const head = ['組別', '帳號', '姓名', ...Object.keys(W0).map(k => `${WN[k]}（${W[k]}%）`), '淘汰賽名次', '老師調整', '調整原因', '總分', '訓練過關', '用到的概念', '試跑次數', '編輯分鐘', 'PVP 積分', 'PVP 場數'];
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = [head.map(q).join(',')].concat(GRADES.map(g => [g.s.cls, g.s.seat, g.s.name, ...Object.keys(W0).map(k => Math.round(g.parts[k])), g.pl || '', g.adj || '', g.note, g.total.toFixed(1), g.s.cleared.length, g.con.join('、'), g.s.tel ? g.s.tel.tests : 0, mins(g.s.tel && g.s.tel.ms), g.s.ready ? Math.round(g.s.rating) : '', g.s.games].map(q).join(',')));
+  const lines = [head.map(q).join(',')].concat(GRADES.map(g => [g.s.cls, g.s.login, g.s.name, ...Object.keys(W0).map(k => Math.round(g.parts[k])), g.pl || '', g.adj || '', g.note, g.total.toFixed(1), g.s.cleared.length, g.con.join('、'), g.s.tel ? g.s.tel.tests : 0, mins(g.s.tel && g.s.tel.ms), g.s.ready ? Math.round(g.s.rating) : '', g.s.games].map(q).join(',')));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' })); a.download = `Scratch機甲研究所_成績_${new Date().toISOString().slice(0, 10)}.csv`; a.click();
 };
 
-/* ================= 班級名單 ================= */
-let PARSED = [];
+/* ================= 學生帳號（老師開帳號、密碼給學生） ================= */
+const PWC = 'abcdefghjkmnpqrstuvwxyz23456789';
+const genPw = () => { const a = new Uint8Array(6); crypto.getRandomValues(a); return [...a].map(x => PWC[x % PWC.length]).join(''); };
+let ACC = null, NEWACC = [];
 async function loadRoster() {
-  const r = await api('roster');
-  $('rlist').innerHTML = r.classes.length ? `<table><tr><th>班級</th><th class="num">人數</th><th></th></tr>${r.classes.map(c => `<tr><td>${esc(c.cls)}</td><td class="num">${c.students.length}</td><td><button class="btn sm danger" data-rm="${esc(c.cls)}">刪除名單</button></td></tr>`).join('')}</table>` : '<p class="mute">還沒有班級。</p>';
-  const sel = $('gCls'), cur = sel.value; sel.innerHTML = '<option value="">全部班級</option>' + r.classes.map(c => `<option>${esc(c.cls)}</option>`).join(''); sel.value = cur;
+  ACC = await api('t/accounts');
+  $('aclsList').innerHTML = ACC.groups.map(g => `<option value="${esc(g)}">`).join('');
+  const cur = $('agrp').value;
+  $('agrp').innerHTML = '<option value="">全部組別</option>' + ACC.groups.map(g => `<option>${esc(g)}</option>`).join(''); $('agrp').value = ACC.groups.includes(cur) ? cur : '';
+  drawAcc();
 }
-$('rlist').onclick = async e => { const b = e.target.closest('[data-rm]'); if (!b || !confirm(`確定刪除 ${b.dataset.rm} 的名單？（學生的作品和紀錄會保留，重新匯入同一個班就會回來）`)) return; try { await api('t/roster', { cls: b.dataset.rm, remove: 1 }); loadRoster(); loadStudents(); } catch (er) { alert(er.message); } };
-function parseRoster(t) {
-  const out = [], seen = new Set();
-  t.split(/\n/).forEach(line => {
-    const s = line.replace(/[，,\t|]/g, ' ').trim(); if (!s) return;
-    const m = s.match(/^(\d{1,2})\s+([一-鿿‧·．・]{2,6})\s+([A-Za-z]?\d{4,10})/) || s.match(/([A-Za-z]?\d{5,10})\s+(\d{1,2})\s+([一-鿿‧·．・]{2,6})/);
-    if (!m) return;
-    const r = /^\d{1,2}$/.test(m[1]) ? { seat: +m[1], name: m[2], sid: m[3] } : { seat: +m[2], name: m[3], sid: m[1] };
-    if (!seen.has(r.seat)) { seen.add(r.seat); out.push(r); }
-  });
-  return out.sort((a, b) => a.seat - b.seat);
+function drawAcc() {
+  const g = $('agrp').value, rows = ACC.rows.filter(r => !g || r.cls === g);
+  $('alist').innerHTML = rows.length ? `<table><tr><th>組別</th><th>帳號</th><th>姓名</th><th>狀態</th><th></th></tr>${rows.map(r => `<tr class="${r.active ? '' : 'mute'}"><td>${esc(r.cls)}</td><td class="mono">${esc(r.login)}</td><td>${esc(r.name)} <button class="btn sm ghost" data-ren="${r.id}">改名</button></td><td>${r.active ? '使用中' : '停用'}</td><td><button class="btn sm ghost" data-rpw="${r.id}">重設密碼</button> <button class="btn sm ghost" data-act="${r.id}" data-v="${r.active ? 0 : 1}">${r.active ? '停用' : '啟用'}</button></td></tr>`).join('')}</table>${g ? `<div class="row" style="margin-top:8px"><span class="sp"></span><button class="btn sm danger" data-rmg="${esc(g)}">停用整個組別</button></div>` : ''}`
+    : '<p class="mute">還沒有學生帳號。</p>';
 }
-function showParsed() {
-  PARSED = parseRoster($('rtxt').value);
-  $('rprev').innerHTML = PARSED.length ? `<p>讀到 ${PARSED.length} 位學生：</p><div style="max-height:240px;overflow:auto"><table><tr><th>座號</th><th>姓名</th><th>學號</th></tr>${PARSED.map(s => `<tr><td>${s.seat}</td><td>${esc(s.name)}</td><td class="mono">${esc(s.sid)}</td></tr>`).join('')}</table></div>` : '';
-}
-$('rtxt').oninput = showParsed;
-$('rpdf').onchange = async () => {
-  const f = $('rpdf').files[0]; if (!f) return; $('rmsg').className = 'msg'; $('rmsg').textContent = '讀取 PDF 中…';
+$('agrp').onchange = drawAcc;
+$('alist').onclick = async e => {
+  const t = e.target.closest('button'); if (!t) return;
   try {
-    const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
-    pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
-    const doc = await pdfjs.getDocument({ data: await f.arrayBuffer() }).promise, lines = [];
-    for (let p = 1; p <= doc.numPages; p++) {
-      const c = await (await doc.getPage(p)).getTextContent(), rows = {};
-      c.items.forEach(it => { const y = Math.round(it.transform[5] / 3); (rows[y] = rows[y] || []).push(it); });
-      Object.keys(rows).sort((a, b) => b - a).forEach(y => lines.push(rows[y].sort((a, b) => a.transform[4] - b.transform[4]).map(i => i.str.trim()).filter(Boolean).join(' ')));
+    if (t.dataset.rpw) {
+      const r = ACC.rows.find(x => x.id === +t.dataset.rpw), pw = prompt(`幫 ${r.name}（${r.login}）設定新密碼（至少 4 個字）`, genPw()); if (!pw) return;
+      await api('t/accounts/op', { id: r.id, op: 'reset', pw }); NEWACC = [{ login: r.login, name: r.name, pw, cls: r.cls }]; showNew('已重設密碼：');
     }
-    const t = lines.join('\n'); $('rtxt').value = t; showParsed();
-    const m = t.match(/[一二三四五六]年[一二三四五六七八九十\d]+班/); if (m && !$('rcls').value) $('rcls').value = m[0];
-    $('rmsg').textContent = PARSED.length ? '' : 'PDF 裡沒有找到「座號 姓名 學號」，可以直接把名單貼在框框裡。';
-  } catch (e) { $('rmsg').className = 'msg bad'; $('rmsg').textContent = 'PDF 讀不出來：' + e.message; }
+    if (t.dataset.act) { await api('t/accounts/op', { id: +t.dataset.act, op: 'active', active: +t.dataset.v }); await loadRoster(); loadStudents(); }
+    if (t.dataset.ren) { const r = ACC.rows.find(x => x.id === +t.dataset.ren), n = prompt('新的姓名', r.name); if (!n) return; await api('t/accounts/op', { id: r.id, op: 'rename', name: n }); await loadRoster(); loadStudents(); }
+    if (t.dataset.rmg && confirm(`確定停用「${t.dataset.rmg}」全部的學生帳號？（作品和紀錄會保留）`)) { await api('t/group/remove', { cls: t.dataset.rmg }); await loadRoster(); loadStudents(); }
+  } catch (er) { alert(er.message); }
 };
-$('rgo').onclick = async () => {
-  if (!$('rcls').value.trim()) { $('rmsg').className = 'msg bad'; $('rmsg').textContent = '請填班級名稱'; return; }
-  if (!PARSED.length) { $('rmsg').className = 'msg bad'; $('rmsg').textContent = '還沒有讀到學生'; return; }
-  try { const r = await api('t/roster', { cls: $('rcls').value.trim(), students: PARSED }); $('rmsg').className = 'msg ok'; $('rmsg').textContent = `已匯入 ${r.n} 位學生`; $('rtxt').value = ''; showParsed(); loadRoster(); loadStudents(); }
-  catch (e) { $('rmsg').className = 'msg bad'; $('rmsg').textContent = e.message; }
+$('agen').onclick = () => {
+  const pre = $('apre').value.trim().toLowerCase(), a = +$('afrom').value || 1, b = Math.min(a + 199, +$('ato').value || a), w = String(b).length < 2 ? 2 : String(b).length;
+  const lines = []; for (let i = a; i <= b; i++) lines.push(`${pre}${String(i).padStart(w, '0')}`);
+  $('atxt').value = ($('atxt').value.trim() ? $('atxt').value.trim() + '\n' : '') + lines.join('\n');
 };
+$('ago').onclick = async () => {
+  const cls = $('acls').value.trim(); if (!cls) { $('amsg').className = 'msg bad'; $('amsg').textContent = '請填組別'; return; }
+  const rows = $('atxt').value.split('\n').map(l => l.trim().split(/[\s,，\t]+/).filter(Boolean)).filter(p => p.length).map(p => ({ login: p[0], name: p[1] || p[0], pw: p[2] || genPw(), cls }));
+  if (!rows.length) { $('amsg').className = 'msg bad'; $('amsg').textContent = '還沒有要建立的帳號'; return; }
+  $('ago').disabled = true;
+  try { const r = await api('t/accounts/create', { cls, rows }); NEWACC = rows; showNew(`已建立 ${r.n} 個帳號。密碼只會顯示這一次，請先列印或下載：`); $('atxt').value = ''; await loadRoster(); loadStudents(); }
+  catch (e) { $('amsg').className = 'msg bad'; $('amsg').textContent = e.message; }
+  $('ago').disabled = false;
+};
+function showNew(title) {
+  $('amsg').className = 'msg ok'; $('amsg').textContent = '';
+  $('anew').innerHTML = `<p class="ok">${esc(title)}</p><table><tr><th>組別</th><th>帳號</th><th>姓名</th><th>密碼</th></tr>${NEWACC.map(r => `<tr><td>${esc(r.cls)}</td><td class="mono">${esc(r.login)}</td><td>${esc(r.name)}</td><td class="mono">${esc(r.pw)}</td></tr>`).join('')}</table><div class="row" style="margin-top:8px"><button class="btn" id="aprint">列印帳號卡</button><button class="btn ghost" id="acsv">下載 CSV</button></div>`;
+  $('aprint').onclick = () => {
+    const w = open('', '_blank'); if (!w) return alert('瀏覽器擋住了新視窗，請允許彈出視窗');
+    w.document.write(`<!DOCTYPE html><meta charset="utf-8"><title>帳號卡</title><style>body{font-family:"Noto Sans TC",sans-serif;margin:10mm}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:6mm}.c{border:1px dashed #888;padding:5mm;break-inside:avoid}.c h3{margin:0 0 3mm;font-size:13pt}.c p{margin:1.5mm 0;font-size:12pt}.c b{font-family:monospace;font-size:14pt;letter-spacing:.05em}.c small{color:#666}</style><div class="g">${NEWACC.map(r => `<div class="c"><h3>Scratch 機甲研究所</h3><p>${esc(r.name)}</p><p>帳號：<b>${esc(r.login)}</b></p><p>密碼：<b>${esc(r.pw)}</b></p><small>${esc(location.origin)}</small></div>`).join('')}</div><script>print()<\/script>`);
+    w.document.close();
+  };
+  $('acsv').onclick = () => {
+    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + [['組別', '帳號', '姓名', '密碼'].map(q).join(',')].concat(NEWACC.map(r => [r.cls, r.login, r.name, r.pw].map(q).join(','))).join('\r\n')], { type: 'text/csv' }));
+    a.download = '學生帳號.csv'; a.click();
+  };
+}
 
 /* ================= 帳號 ================= */
 async function loadAdmin() {
@@ -436,7 +448,7 @@ async function loadAdmin() {
   const r = await api('a/teachers');
   const opts = sel => `<option value="">（管理員）</option>` + r.teachers.map(t => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
   $('ttbl').innerHTML = `<tr><th>帳號</th><th>姓名</th><th>狀態</th><th></th></tr>` + r.teachers.map(t => `<tr><td class="mono">${esc(t.login)}</td><td>${esc(t.name)}</td><td>${t.active ? '使用中' : '<span class="mute">停用</span>'}</td><td><button class="btn sm ghost" data-reset="${t.id}">重設密碼</button> <button class="btn sm ghost" data-act="${t.id}" data-v="${t.active ? 0 : 1}">${t.active ? '停用' : '啟用'}</button></td></tr>`).join('');
-  $('ctbl').innerHTML = `<tr><th>班級</th><th>負責老師</th></tr>` + r.classes.map(c => `<tr><td>${esc(c.cls)}</td><td><select data-own="${esc(c.cls)}">${opts(c.owner_id)}</select></td></tr>`).join('');
+  $('ctbl').innerHTML = `<tr><th>組別</th><th>負責老師</th></tr>` + r.classes.map(c => `<tr><td>${esc(c.cls)}</td><td><select data-own="${esc(c.cls)}">${opts(c.owner_id)}</select></td></tr>`).join('');
 }
 const amsg = (t, ok) => { $('nmsg').className = 'msg ' + (ok ? 'ok' : 'bad'); $('nmsg').textContent = t; };
 $('ttbl').onclick = async e => {

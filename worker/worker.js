@@ -34,28 +34,16 @@ async function api(req, env, url, p) {
   const run = (sql, ...a) => db.prepare(sql).bind(...a).run();
 
   /* ---------- 不用登入 ---------- */
-  if (p === 'roster') { // 登入頁：班級與名字
-    const rows = await all("SELECT cls, seat, name FROM users WHERE role='student' AND active=1 ORDER BY cls, seat");
-    const by = {}; rows.forEach(r => (by[r.cls] = by[r.cls] || []).push({ seat: r.seat, name: r.name }));
-    return json({ classes: Object.keys(by).sort().map(c => ({ cls: c, students: by[c] })), now: now() });
-  }
   if (p === 'login') {
-    let u;
-    if (body.cls) {
-      u = await first("SELECT * FROM users WHERE role='student' AND cls=? AND seat=? AND active=1", String(body.cls), int(body.seat));
-      if (!u) return fail('找不到這位同學，請重新選名字');
-      const pw = String(body.pw || '').trim().toLowerCase().replace(/\s/g, '').replace(/^(thes)+/, '');
-      if (!u.sid || pw !== String(u.sid).toLowerCase()) return fail('密碼不對喔！密碼是 thes 加上你的學號', 401);
-    } else {
-      const login = String(body.login || '').trim().toLowerCase();
-      u = await first("SELECT * FROM users WHERE login=? AND role<>'student'", login);
-      if (!u && login === 'admin' && env.ADMIN_PASSWORD && body.pw === env.ADMIN_PASSWORD) {
-        const salt = tok(8);
-        await run("INSERT INTO users (role, login, name, pw_hash, salt, created_at) VALUES ('admin','admin','系統管理員',?,?,?)", await hash(body.pw, salt), salt, now());
-        u = await first("SELECT * FROM users WHERE login='admin'");
-      }
-      if (!u || !u.active || u.pw_hash !== await hash(String(body.pw || ''), u.salt)) return fail('帳號或密碼不對', 401);
+    // 學生、老師、管理員都用 帳號＋密碼 登入；學生帳號由老師開
+    const login = String(body.login || '').trim().toLowerCase();
+    let u = await first('SELECT * FROM users WHERE login=?', login);
+    if (!u && login === 'admin' && env.ADMIN_PASSWORD && body.pw === env.ADMIN_PASSWORD) {
+      const salt = tok(8);
+      await run("INSERT INTO users (role, login, name, pw_hash, salt, created_at) VALUES ('admin','admin','系統管理員',?,?,?)", await hash(body.pw, salt), salt, now());
+      u = await first("SELECT * FROM users WHERE login='admin'");
     }
+    if (!u || !u.active || !u.pw_hash || u.pw_hash !== await hash(String(body.pw || ''), u.salt)) return fail('帳號或密碼不對', 401);
     const t = tok();
     await run('INSERT INTO sessions (token, user_id, created_at, last_at) VALUES (?,?,?,?)', t, u.id, now(), now());
     return json({ token: t, user: pub(u), now: now() });
@@ -73,7 +61,7 @@ async function api(req, env, url, p) {
   if (p === 'me') return json({ user: pub(me), now: now() });
   if (p === 'logout') { await run('DELETE FROM sessions WHERE token=?', auth); return json({ ok: true }); }
   if (p === 'pw') {
-    if (me.role === 'student') return fail('學生的密碼是 thes＋學號，不用改');
+    if (me.role === 'student') return fail('學生的密碼請找老師更改');
     if (me.pw_hash !== await hash(String(body.old || ''), me.salt)) return fail('舊密碼不對');
     if (String(body.pw || '').length < 6) return fail('新密碼至少 6 個字');
     const salt = tok(8); await run('UPDATE users SET pw_hash=?, salt=? WHERE id=?', await hash(String(body.pw), salt), salt, me.id);
@@ -199,10 +187,10 @@ async function api(req, env, url, p) {
   }
   if (p === 't/overview') {
     const cl = await myClasses(); if (!cl.length) return json({ classes: [], students: [] });
-    const st = await all(`SELECT u.id, u.name, u.cls, u.seat, s.data, s.updated_at, l.ver, l.ready, l.rating, l.games, l.wins, l.stats FROM users u LEFT JOIN saves s ON s.user_id=u.id LEFT JOIN loadouts l ON l.user_id=u.id WHERE u.role='student' AND u.active=1 AND u.cls IN (${inList(cl)}) ORDER BY u.cls, u.seat`, ...cl);
+    const st = await all(`SELECT u.id, u.login, u.name, u.cls, u.seat, s.data, s.updated_at, l.ver, l.ready, l.rating, l.games, l.wins, l.stats FROM users u LEFT JOIN saves s ON s.user_id=u.id LEFT JOIN loadouts l ON l.user_id=u.id WHERE u.role='student' AND u.active=1 AND u.cls IN (${inList(cl)}) ORDER BY u.cls, u.seat`, ...cl);
     const tel = await all(`SELECT t.user_id, SUM(t.active_ms) ms, SUM(t.edits) edits, SUM(t.tests) tests, SUM(t.uploads) uploads FROM telemetry t JOIN users u ON u.id=t.user_id WHERE u.cls IN (${inList(cl)}) GROUP BY t.user_id`, ...cl);
     const tb = Object.fromEntries(tel.map(t => [t.user_id, t]));
-    return json({ classes: cl, students: st.map(s => { const d = s.data ? JSON.parse(s.data) : {}; return { id: s.id, name: s.name, cls: s.cls, seat: s.seat, cleared: d.cleared || [], look: !!(d.look && Object.keys(d.look).length), updated_at: s.updated_at, ver: s.ver || 0, ready: !!s.ready, rating: s.rating, games: s.games || 0, wins: s.wins || 0, stats: s.stats ? JSON.parse(s.stats) : null, tel: tb[s.id] || null }; }) });
+    return json({ classes: cl, students: st.map(s => { const d = s.data ? JSON.parse(s.data) : {}; return { id: s.id, login: s.login, name: s.name, cls: s.cls, seat: s.seat, cleared: d.cleared || [], look: !!(d.look && Object.keys(d.look).length), updated_at: s.updated_at, ver: s.ver || 0, ready: !!s.ready, rating: s.rating, games: s.games || 0, wins: s.wins || 0, stats: s.stats ? JSON.parse(s.stats) : null, tel: tb[s.id] || null }; }) });
   }
   if (p === 't/student') {
     const u = await canSee(int(q('id'))); if (!u) return fail('找不到學生');
@@ -241,17 +229,45 @@ async function api(req, env, url, p) {
     return json({ ok: true, now: now() });
   }
   if (p === 't/event/delete') { await db.batch([db.prepare('DELETE FROM event_matches WHERE event_id=?').bind(int(body.id)), db.prepare('DELETE FROM events WHERE id=?').bind(int(body.id))]); return json({ ok: true }); }
-  if (p === 't/roster') { // 匯入一個班（同名班級整班取代；學生的進度用 班級＋座號 對應保留）
-    const cls = String(body.cls || '').trim().slice(0, 20); if (!cls) return fail('請填班級名稱');
+  if (p === 't/accounts') { // 我負責的組別裡的學生帳號
+    const cl = await myClasses(); if (!cl.length) return json({ groups: [], rows: [] });
+    const rows = await all(`SELECT id, login, name, cls, seat, active, created_at FROM users WHERE role='student' AND cls IN (${inList(cl)}) ORDER BY cls, seat, id`, ...cl);
+    return json({ groups: cl.sort(), rows });
+  }
+  if (p === 't/accounts/create') {
+    const cls = String(body.cls || '').trim().slice(0, 20); if (!cls) return fail('請填組別名稱');
     const owner = await first('SELECT owner_id FROM classes WHERE cls=?', cls);
-    if (owner && me.role !== 'admin' && owner.owner_id !== me.id) return fail('這個班級屬於別的老師');
-    if (body.remove) { await db.batch([db.prepare("UPDATE users SET active=0 WHERE role='student' AND cls=?").bind(cls), db.prepare('DELETE FROM classes WHERE cls=?').bind(cls)]); return json({ ok: true }); }
-    const list = (body.students || []).filter(s => s && s.name && int(s.seat) && s.sid).slice(0, 60);
-    if (!list.length) return fail('名單是空的');
-    const ops = [db.prepare('INSERT INTO classes (cls, owner_id, created_at) VALUES (?,?,?) ON CONFLICT(cls) DO NOTHING').bind(cls, me.id, now()), db.prepare("UPDATE users SET active=0 WHERE role='student' AND cls=?").bind(cls)];
-    list.forEach(s => ops.push(db.prepare("INSERT INTO users (role, login, name, cls, seat, sid, active, created_at) VALUES ('student',?,?,?,?,?,1,?) ON CONFLICT(login) DO UPDATE SET name=excluded.name, sid=excluded.sid, active=1").bind(`${cls}#${int(s.seat)}`, String(s.name).slice(0, 20), cls, int(s.seat), String(s.sid).trim().slice(0, 20), now())));
+    if (owner && me.role !== 'admin' && owner.owner_id !== me.id) return fail('這個組別屬於別的老師，請換一個名稱');
+    const list = (body.rows || []).slice(0, 200), bad = [], seen = new Set();
+    for (const r of list) {
+      r.login = String(r.login || '').trim().toLowerCase(); r.name = String(r.name || r.login).trim().slice(0, 20); r.pw = String(r.pw || '');
+      if (!/^[a-z0-9_.-]{2,30}$/.test(r.login)) bad.push(`${r.login || '（空白）'}：帳號請用 2～30 個英文小寫或數字`);
+      else if (r.pw.length < 4) bad.push(`${r.login}：密碼至少 4 個字`);
+      else if (seen.has(r.login)) bad.push(`${r.login}：重複了`);
+      seen.add(r.login);
+    }
+    if (!list.length) return fail('沒有要建立的帳號');
+    const taken = await all(`SELECT login FROM users WHERE login IN (${inList(list)})`, ...list.map(r => r.login));
+    taken.forEach(t => bad.push(`${t.login}：這個帳號已經有人用了`));
+    if (bad.length) return fail(bad.slice(0, 8).join('\n'));
+    const base = (await first('SELECT MAX(seat) m FROM users WHERE cls=?', cls) || {}).m || 0;
+    const ops = [db.prepare('INSERT INTO classes (cls, owner_id, created_at) VALUES (?,?,?) ON CONFLICT(cls) DO NOTHING').bind(cls, me.id, now())];
+    for (let i = 0; i < list.length; i++) { const r = list[i], salt = tok(8); ops.push(db.prepare("INSERT INTO users (role, login, name, cls, seat, pw_hash, salt, active, created_at) VALUES ('student',?,?,?,?,?,?,1,?)").bind(r.login, r.name, cls, base + i + 1, await hash(r.pw, salt), salt, now())); }
     await db.batch(ops);
     return json({ ok: true, n: list.length });
+  }
+  if (p === 't/accounts/op') {
+    const u = await canSee(int(body.id)); if (!u) return fail('找不到這個學生帳號');
+    if (body.op === 'reset') { const pw = String(body.pw || ''); if (pw.length < 4) return fail('密碼至少 4 個字'); const salt = tok(8); await run('UPDATE users SET pw_hash=?, salt=? WHERE id=?', await hash(pw, salt), salt, u.id); await run('DELETE FROM sessions WHERE user_id=?', u.id); return json({ ok: true }); }
+    if (body.op === 'active') { await run('UPDATE users SET active=? WHERE id=?', body.active ? 1 : 0, u.id); if (!body.active) await run('DELETE FROM sessions WHERE user_id=?', u.id); return json({ ok: true }); }
+    if (body.op === 'rename') { await run('UPDATE users SET name=? WHERE id=?', String(body.name || u.name).trim().slice(0, 20), u.id); return json({ ok: true }); }
+    return fail('沒有這個功能');
+  }
+  if (p === 't/group/remove') { // 停用整個組別（資料保留）
+    const cls = String(body.cls || ''); const owner = await first('SELECT owner_id FROM classes WHERE cls=?', cls);
+    if (!owner || (me.role !== 'admin' && owner.owner_id !== me.id)) return fail('找不到這個組別');
+    await db.batch([db.prepare("UPDATE users SET active=0 WHERE role='student' AND cls=?").bind(cls), db.prepare('DELETE FROM classes WHERE cls=?').bind(cls)]);
+    return json({ ok: true });
   }
 
   /* ---------- 管理員 ---------- */

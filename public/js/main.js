@@ -5,7 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { loadTemplate, makeMech, SLOTS } from './rig.js';
-import { api, token, serverNow } from './api.js';
+import { api, token, serverNow, TEACHER_KEY } from './api.js';
 import { compileProject, battle, Brain, NPCS, TRAINING, RULES, ACT_NAME, clearWin } from './engine.js';
 import * as ED from './scratch.js';
 
@@ -194,6 +194,7 @@ async function boot() {
   ld(100, '完成');
   setTimeout(() => $('loading').remove(), 300);
   SLOTS.forEach(s => hero.setInstalled(s, 1)); mode = 'title'; layer('title');
+  if (!token.get() && (WATCH || AWARD) && token.peek(TEACHER_KEY)) token.use(TEACHER_KEY); // 老師從後台打開直播或頒獎
   if (token.get()) { try { USER = (await api('me')).user; return afterLogin(); } catch (e) { token.set(null); } }
   showLogin();
 }
@@ -206,33 +207,24 @@ function rebuildHero() {
   hero.root.position.set(0, 0.14, 0);
   const pt = parts(); SLOTS.forEach(s => hero.setInstalled(s, pt[s] ? 1 : 0));
 }
-/* ---------- 登入：選班級、選名字、密碼 thes＋學號 ---------- */
-let ROSTER = [];
-async function showLogin(msg = '') {
+/* ---------- 登入：老師開好的帳號、密碼 ---------- */
+function showLogin(msg = '') {
   ['loginBox', 'enterBox'].forEach(k => $(k).hidden = k !== 'loginBox'); $('lgMsg').textContent = msg;
-  try { ROSTER = (await api('roster')).classes; } catch (e) { $('lgMsg').textContent = e.message; }
-  const last = (() => { try { return localStorage.getItem('sml.cls') || ''; } catch (e) { return ''; } })();
-  $('lgCls').innerHTML = '<option value="">選班級</option>' + ROSTER.map(c => `<option>${esc(c.cls)}</option>`).join('');
-  if (ROSTER.some(c => c.cls === last)) $('lgCls').value = last;
-  fillStu();
-  if (!ROSTER.length) $('lgMsg').textContent = '老師還沒有建立班級名單。';
+  setTimeout(() => $('lgId').focus(), 50);
 }
-function fillStu() { const c = ROSTER.find(x => x.cls === $('lgCls').value); $('lgStu').innerHTML = `<option value="">${c ? '選名字' : '先選班級'}</option>` + (c ? c.students.map(s => `<option value="${s.seat}">${esc(s.name)}</option>`).join('') : ''); }
-$('lgCls').onchange = () => { fillStu(); $('lgMsg').textContent = ''; };
 $('loginBox').onsubmit = async e => {
   e.preventDefault();
-  if (!$('lgCls').value || !$('lgStu').value) { $('lgMsg').textContent = '請先選班級和名字'; return; }
+  if (!$('lgId').value.trim() || !$('lgPw').value) { $('lgMsg').textContent = '請輸入帳號和密碼'; return; }
   $('lgBtn').disabled = true;
   try {
-    const d = await api('login', { cls: $('lgCls').value, seat: +$('lgStu').value, pw: $('lgPw').value });
-    token.set(d.token); USER = d.user; try { localStorage.setItem('sml.cls', $('lgCls').value); } catch (x) {}
-    $('lgPw').value = 'thes'; await afterLogin();
+    const d = await api('login', { login: $('lgId').value.trim(), pw: $('lgPw').value });
+    if (d.user.role !== 'student') { $('lgMsg').textContent = '這是老師帳號，請到老師後台登入'; $('lgBtn').disabled = false; return; }
+    token.set(d.token); USER = d.user; $('lgPw').value = ''; await afterLogin();
   } catch (err) { $('lgMsg').textContent = err.message; }
   $('lgBtn').disabled = false;
 };
-$('lgPw').onfocus = () => { const v = $('lgPw').value; setTimeout(() => $('lgPw').setSelectionRange(v.length, v.length), 0); };
 async function afterLogin() {
-  if (USER.role !== 'student' && !WATCH && !AWARD) { location.href = '/teacher'; return; }
+  if (USER.role !== 'student' && !WATCH && !AWARD) { token.set(null); USER = null; return showLogin(); }
   await loadState(); rebuildHero();
   ['loginBox', 'enterBox'].forEach(k => $(k).hidden = k !== 'enterBox');
   $('hello').textContent = `${USER.name}，歡迎回到機甲研究所。`; $('lgMsg').textContent = '';
@@ -241,7 +233,7 @@ async function afterLogin() {
   else if (AWARD) { const eid = +AWARD; AWARD = null; layer('title', false); await startAward(eid); }
 }
 let WATCH = new URLSearchParams(location.search).get('watch'), AWARD = new URLSearchParams(location.search).get('award');
-async function logout() { flushTel(); if (saveT) await saveNow(); api('logout', {}).catch(() => {}); token.set(null); location.href = location.pathname; }
+async function logout() { if (USER && USER.role !== 'student') { location.href = '/teacher'; return; } flushTel(); if (saveT) await saveNow(); api('logout', {}).catch(() => {}); token.set(null); location.href = location.pathname; }
 $('logoutBtn').onclick = logout; $('outBtn').onclick = logout;
 boot().catch(e => { console.error(e); ld(100, '載入失敗：' + (e && e.message || e) + '（請重新整理頁面）'); });
 

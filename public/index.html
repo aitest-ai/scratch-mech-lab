@@ -145,9 +145,8 @@ code,textarea,pre,.mono{font-family:var(--mono);font-variant-ligatures:none!impo
     <h1><b>SCRATCH MECH LAB</b>Scratch<br>機甲研究所</h1>
     <p>用積木寫出機甲的戰術，和全校同學一決高下。</p>
     <form class="auth" id="loginBox" autocomplete="off">
-      <label>班級<select id="lgCls"></select></label>
-      <label>我的名字<select id="lgStu"></select></label>
-      <label>密碼（thes＋學號）<input id="lgPw" value="thes" autocomplete="off" inputmode="latin" spellcheck="false"></label>
+      <label>帳號<input id="lgId" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label>密碼<input id="lgPw" type="password" autocomplete="off"></label>
       <button class="btn hot" id="lgBtn" type="submit">登入</button>
       <a class="lnk" href="/teacher">老師後台</a>
     </form>
