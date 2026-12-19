@@ -11,6 +11,7 @@ const rewrite = p => {
   if (/^\/[0-9a-f]{32}\.hex$/.test(p)) return '/editor' + p;
   if (p === '/') return '/index.html';
   if (p === '/teacher') return '/teacher.html';
+  if (p === '/dance' || p === '/dance/') return '/dance/index.html';
   return p;
 };
 http.createServer(async (req, res) => {
