@@ -14,6 +14,7 @@ export const RULES = {
   ORB_GAIN: 3, ORB_EVERY: 6,
   MAX_TURNS: 30, ROUNDS_TO_WIN: 2, MAX_ROUNDS: 3,
   STEP_LIMIT: 400,
+  TEXT_MAX: 500, WORK_LIMIT: 40000, // 一段文字的長度、一回合搜尋清單的量
 };
 export const ACT_NAME = { forward: '前進', back: '後退', punch: '揮劍', laser: '雷射', shield: '護盾', charge: '充能', idle: '待機' };
 const ACT_BY_NAME = Object.fromEntries(Object.entries(ACT_NAME).map(([k, v]) => [v, k]));
@@ -26,6 +27,7 @@ export function rng(seed) { // mulberry32
 }
 
 /* ---------------- Scratch 的值轉換規則 ---------------- */
+const cut = v => typeof v === 'string' && v.length > RULES.TEXT_MAX ? v.slice(0, RULES.TEXT_MAX) : v;
 const isWS = v => typeof v === 'string' && v.trim() === '';
 export function toNum(v) {
   if (typeof v === 'number') return Number.isNaN(v) ? 0 : v;
@@ -169,6 +171,33 @@ export function blockStats(ir) {
   return c;
 }
 
+// 上傳的程式樹：只留下認得的欄位，數量有上限，值只能是文字、數字或真假
+export function cleanIR(ir) {
+  let n = 0; const O = () => Object.create(null);
+  const val = v => typeof v === 'number' || typeof v === 'boolean' ? v : String(typeof v === 'object' ? '' : v ?? '').slice(0, RULES.TEXT_MAX);
+  const key = v => v == null ? null : String(v).slice(0, 200);
+  const arr = (a, max) => Array.isArray(a) ? a.slice(0, max) : [];
+  const node = (e, d) => {
+    if (!e || typeof e !== 'object' || d > 80 || ++n > 20000) return { v: '' };
+    if ('v' in e) return { v: val(e.v) };
+    if ('var' in e) return { var: key(e.var) };
+    if ('listAll' in e) return { listAll: key(e.listAll) };
+    if ('arg' in e) return { arg: key(e.arg), bool: !!e.bool };
+    const r = { o: String(e.o || '').slice(0, 60) };
+    if (e.f) { r.f = O(); Object.entries(e.f).slice(0, 5).forEach(([k, v]) => { r.f[k] = key(v); }); }
+    if (e.i) { r.i = O(); Object.entries(e.i).slice(0, 50).forEach(([k, v]) => { r.i[k] = node(v, d + 1); }); }
+    if (e.s1) r.s1 = body(e.s1, d + 1); if (e.s2) r.s2 = body(e.s2, d + 1);
+    if (e.proc) r.proc = key(e.proc);
+    return r;
+  };
+  const body = (b, d) => arr(b, 2000).map(e => node(e, d));
+  const map = (m, max, f) => { const r = O(); Object.entries(m || {}).slice(0, max).forEach(([k, v]) => { if (v) r[k] = f(v); }); return r; };
+  return { v: 1,
+    vars: map(ir.vars, 300, v => ({ name: key(v.name), init: val(v.init) })), lists: map(ir.lists, 100, v => ({ name: key(v.name), init: arr(v.init, 200).map(val) })),
+    procs: map(ir.procs, 200, p => ({ ids: arr(p.ids, 50).map(key), names: arr(p.names, 50).map(key), body: body(p.body, 0) })), msgs: map(ir.msgs, 200, l => arr(l, 50).map(b => body(b, 0))),
+    turn: arr(ir.turn, 50).map(b => body(b, 0)), start: arr(ir.start, 50).map(b => body(b, 0)), paint: arr(ir.paint, 50).map(b => body(b, 0)) };
+}
+
 /* ---------------- 直譯器 ---------------- */
 class Stop extends Error { constructor(kind) { super(kind); this.kind = kind; } }
 
@@ -180,16 +209,16 @@ export class Brain {
   resetRound(seed) {
     this.rand = rng(seed); this.mem = {}; this.lmem = {};
     const ir = this.ir; if (!ir || ir.npc) { this.npcMem = {}; return; }
-    for (const [id, v] of Object.entries(ir.vars || {})) this.mem[id] = v.init;
-    for (const [id, v] of Object.entries(ir.lists || {})) this.lmem[id] = v.init.slice();
-    this.ctx = null; this.act = null; this.say = null; this.steps = 0;
+    for (const [id, v] of Object.entries(ir.vars || {})) this.mem[id] = cut(v.init);
+    for (const [id, v] of Object.entries(ir.lists || {})) this.lmem[id] = v.init.slice(0, 200).map(cut);
+    this.ctx = null; this.act = null; this.say = null; this.steps = 0; this.work = 0;
     this.err = null;
     for (const s of ir.start || []) this.runScript(s, null, 'start');
     this.startSteps = this.steps;
   }
   // 決定這回合的動作；ctx 是這台機甲看到的戰場
   decide(ctx) {
-    this.ctx = ctx; this.act = null; this.say = null; this.steps = 0; this.err = null; this.warn = null;
+    this.ctx = ctx; this.act = null; this.say = null; this.steps = 0; this.work = 0; this.err = null; this.warn = null;
     if (this.ir && this.ir.npc) { const r = this.ir.npc(ctx, this.npcMem, this.rand); this.act = r.act || 'idle'; this.say = r.say || null; this.steps = 3; return this.result(); }
     this.halt = false;
     for (const s of this.ir.turn || []) { if (this.act || this.halt) break; this.runScript(s, null, 'turn'); }
@@ -204,6 +233,8 @@ export class Brain {
     }
   }
   tick() { if (++this.steps > RULES.STEP_LIMIT) throw new Stop('limit'); }
+  // 搜尋清單要花的力氣：清單越長、文字越長越多
+  scan(L, x) { this.work += L.reduce((n, y) => n + 1 + (String(y).length >> 4), String(x).length >> 4); if (this.work > RULES.WORK_LIMIT) throw new Stop('limit'); return L; }
   exec(list, fr, phase) {
     for (const n of list) {
       if (this.act && phase === 'turn') throw new Stop('act');
@@ -258,10 +289,10 @@ export class Brain {
   idx(x, len) { if (x === 'last') return len || 0; if (x === 'random' || x === 'any') return len ? 1 + Math.floor(this.rand() * len) : 0; const k = Math.floor(toNum(x)); return k >= 1 && k <= len ? k : 0; }
   ev(e, fr) {
     if (!e) return '';
-    if ('v' in e) return e.v;
+    if ('v' in e) return cut(e.v);
     if ('var' in e) return e.var in this.mem ? this.mem[e.var] : 0;
     if ('arg' in e) return e.arg in (fr.args || {}) ? fr.args[e.arg] : (e.bool ? false : 0);
-    if ('listAll' in e) { const L = this.lmem[e.listAll] || []; return L.every(x => String(x).length === 1) ? L.join('') : L.join(' '); }
+    if ('listAll' in e) { const L = this.lmem[e.listAll] || []; this.scan(L, ''); return cut(L.every(x => String(x).length === 1) ? L.join('') : L.join(' ')); }
     this.tick();
     const o = e.o, I = e.i || {}, a = k => this.ev(I[k], fr), C = this.ctx || {};
     switch (o) {
@@ -283,7 +314,7 @@ export class Brain {
       case 'operator_and': return toBool(a('OPERAND1')) && toBool(a('OPERAND2'));
       case 'operator_or': return toBool(a('OPERAND1')) || toBool(a('OPERAND2'));
       case 'operator_not': return !toBool(a('OPERAND'));
-      case 'operator_join': return toStr(a('STRING1')) + toStr(a('STRING2'));
+      case 'operator_join': return cut(toStr(a('STRING1')) + toStr(a('STRING2')));
       case 'operator_letter_of': { const s = toStr(a('STRING')), k = toNum(a('LETTER')) - 1; return k >= 0 && k < s.length ? s[k] : ''; }
       case 'operator_length': return toStr(a('STRING')).length;
       case 'operator_contains': return toStr(a('STRING1')).toLowerCase().includes(toStr(a('STRING2')).toLowerCase());
@@ -293,9 +324,9 @@ export class Brain {
         return r === undefined ? 0 : r;
       }
       case 'data_itemoflist': { const L = this.list(e), k = this.idx(a('INDEX'), L.length); return k ? L[k - 1] : ''; }
-      case 'data_itemnumoflist': { const L = this.list(e), x = a('ITEM'); const k = L.findIndex(y => compare(y, x) === 0); return k + 1; }
+      case 'data_itemnumoflist': { const L = this.list(e), x = a('ITEM'); const k = this.scan(L, x).findIndex(y => compare(y, x) === 0); return k + 1; }
       case 'data_lengthoflist': return this.list(e).length;
-      case 'data_listcontainsitem': { const L = this.list(e), x = a('ITEM'); return L.some(y => compare(y, x) === 0); }
+      case 'data_listcontainsitem': { const L = this.list(e), x = a('ITEM'); return this.scan(L, x).some(y => compare(y, x) === 0); }
       // 機甲偵測
       case 'mech_distance': return C.dist;
       case 'mech_myHp': return C.myHp;
@@ -364,7 +395,7 @@ export function battle(a, b, seed) {
     const round = { start: [P[0].pos, P[1].pos], max_hp: [R.HP, R.HP], en_max: R.EN_MAX, turns: [], init_err: brains.map(br => br.err || null) };
     let orb = null; const orbR = rng(rs ^ 0x5bd1e995); const rSteps = [0, 0];
     for (let t = 1; t <= R.MAX_TURNS; t++) {
-      if (orb === null && t % R.ORB_EVERY === 0) { const free = []; for (let c = 1; c < R.CELLS; c++) if (Math.round(P[0].pos) !== c && Math.round(P[1].pos) !== c) free.push(c); orb = free[Math.floor(orbR() * free.length)]; }
+      if (orb === null && t % R.ORB_EVERY === 0) { const free = []; for (let c = 1; c < R.CELLS; c++) if (Math.abs(P[0].pos - c) > 0.6 && Math.abs(P[1].pos - c) > 0.6) free.push(c); /* 機甲可能站在兩格中間：左右用同一個標準 */ orb = free[Math.floor(orbR() * free.length)]; }
       const dist = Math.round(P[1].pos - P[0].pos);
       const dec = [0, 1].map(i => {
         const me = P[i], en = P[1 - i], dir = i === 0 ? 1 : -1;
@@ -393,7 +424,7 @@ export function battle(a, b, seed) {
       }
       // 3. 撿能量球
       let got = null;
-      if (orb !== null) { const on = [0, 1].filter(i => Math.abs(P[i].pos - orb) < 0.6); if (on.length === 1) { got = on[0]; P[got].en = Math.min(R.EN_MAX, P[got].en + R.ORB_GAIN); orb = null; } }
+      if (orb !== null) { const on = [0, 1].filter(i => Math.abs(P[i].pos - orb) < 0.6); on.forEach(i => { P[i].en = Math.min(R.EN_MAX, P[i].en + R.ORB_GAIN); }); if (on.length) { got = on.length === 2 ? 2 : on[0]; orb = null; } } // 2＝同時碰到，兩台都拿到
       // 4. 攻擊（用移動後的距離）
       const d2 = Math.round(P[1].pos - P[0].pos);
       const shieldOn = [0, 1].map(i => out[i].act === 'shield' && ok[i]);
@@ -409,7 +440,7 @@ export function battle(a, b, seed) {
         if (out[j].act === 'charge') { k += R.CHARGE_WEAK; out[j].fx = 'crit'; }
         dmg[j] += k; if (out[j].hit !== 'recoil') out[j].hit = a === 'laser' ? 'laser' : 'punch';
       });
-      [0, 1].forEach(i => { P[i].raw = P[i].hp - dmg[i]; P[i].hp = Math.max(0, P[i].raw); out[i].dmg = dmg[i]; P[i].taken = dmg[i]; });
+      [0, 1].forEach(i => { P[i].hp = Math.max(0, P[i].hp - dmg[i]); out[i].dmg = dmg[i]; P[i].taken = dmg[i]; });
       // 5. 充能
       [0, 1].forEach(i => { if (out[i].act === 'charge') P[i].en = Math.min(R.EN_MAX, P[i].en + R.CHARGE_GAIN); });
       [0, 1].forEach(i => { P[i].last = out[i].act; });
@@ -417,16 +448,23 @@ export function battle(a, b, seed) {
       if (P[0].hp === 0 || P[1].hp === 0) break;
     }
     // 判定這一局
-    let w, by = 'ko';
-    const fin = [0, 1].map(i => P[i].hp > 0 ? P[i].hp : (P[i].raw ?? 0));
-    if (fin[0] !== fin[1]) { w = fin[0] > fin[1] ? 0 : 1; if (P[0].hp && P[1].hp) by = 'hp'; else if (!P[0].hp && !P[1].hp) by = 'double'; }
+    let w, by = 'ko'; // 生命多的贏；一樣（包含同時倒下）就比跑了幾塊積木，少的贏；再一樣就是平手
+    if (P[0].hp !== P[1].hp) { w = P[0].hp > P[1].hp ? 0 : 1; if (P[0].hp && P[1].hp) by = 'hp'; }
     else if (rSteps[0] !== rSteps[1]) { w = rSteps[0] < rSteps[1] ? 0 : 1; by = 'steps'; }
-    else { w = rnd() < 0.5 ? 0 : 1; by = 'coin'; }
-    round.winner = w; round.by = by; wins[w]++; rounds.push(round);
+    else { w = null; by = 'tie'; }
+    round.winner = w; round.by = by; round.steps = rSteps; if (w !== null) wins[w]++; rounds.push(round);
     stepsSum[0] += rSteps[0]; stepsSum[1] += rSteps[1]; turnsSum += round.turns.length;
   }
-  const winner = wins[0] > wins[1] ? 0 : 1;
+  const winner = wins[0] > wins[1] ? 0 : wins[1] > wins[0] ? 1 : null; // null＝平手
   return { ok: true, rounds, winner, wins, avg_steps: stepsSum.map(s => Math.round(s / Math.max(1, turnsSum) * 10) / 10) };
+}
+
+// 淘汰賽一定要分出勝負：平手就重賽，最多 3 次；還是平手就抽籤
+export function playoff(a, b, seed) {
+  let r = battle(a, b, seed);
+  for (let i = 1; i <= 3 && r.winner === null; i++) r = battle(a, b, seed + i * 1000003);
+  if (r.winner === null) { r.winner = rng(seed * 13 + 5)() < 0.5 ? 0 : 1; r.lot = true; }
+  return r;
 }
 
 /* ---------------- 電腦機甲 ---------------- */
@@ -488,5 +526,3 @@ export const TRAINING = [
   { npc: 'sniper', slot: 'core', part: '核心', tip: '遠鷹會一直往後退，退到牆邊就沒地方逃了。' },
   { npc: 'gale', slot: 'energy', part: '能源', tip: '疾風會搶能量球。你也可以偵測能量球在哪裡！' },
 ];
-// 訓練關卡要「真的贏」：至少有一局不是靠抽籤贏的
-export const clearWin = res => res.winner === 0 && res.rounds.some(r => r.winner === 0 && r.by !== 'coin');

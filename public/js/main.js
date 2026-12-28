@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { loadTemplate, makeMech, SLOTS } from './rig.js';
 import { api, token, serverNow, TEACHER_KEY } from './api.js';
-import { compileProject, battle, Brain, NPCS, TRAINING, RULES, ACT_NAME, clearWin } from './engine.js';
+import { compileProject, battle, playoff, Brain, NPCS, TRAINING, RULES, ACT_NAME } from './engine.js';
 import * as ED from './scratch.js';
 
 const $ = id => document.getElementById(id);
@@ -384,21 +384,24 @@ function pvFrame(dt) {
 
 /* ================= 對戰結果 ================= */
 function finishBattle() {
-  const res = B.res, win = res.winner === 0, ctx = B.ctx, wname = res.winner === 0 ? B.a.name : B.b.name;
+  const res = B.res, win = res.winner === 0, tie = res.winner === null, ctx = B.ctx, wname = res.winner === 0 ? B.a.name : B.b.name;
   tags.forEach(t => t.style.display = 'none'); bubs.forEach(t => t.style.display = 'none');
-  let title = (ctx.event || ctx.replay || ctx.cup) ? `${wname} 獲勝` : win ? '勝利' : '落敗', extra = '';
+  let title = tie ? '平手' : (ctx.event || ctx.replay || ctx.cup) ? `${wname} 獲勝` : win ? '勝利' : '落敗', extra = '';
   if (ctx.pvp) extra = `<p style="font-family:var(--hud);font-size:18px">積分 ${Math.round(ctx.rating)}（<span class="${ctx.delta >= 0 ? 'win' : 'lose'}">${ctx.delta >= 0 ? '+' : ''}${ctx.delta}</span>）</p>`;
   let newPart = null;
   if (ctx.test) {
     const i = TRAINING.findIndex(t => t.npc === ctx.npc);
-    if (win && i >= 0 && !S.cleared.includes(ctx.npc) && !clearWin(res)) extra += '<p style="color:#c4d0de">這次是抽籤贏的，再改改程式，真的打贏才算過關。</p>';
-    if (clearWin(res) && i >= 0 && !S.cleared.includes(ctx.npc)) { S.cleared.push(ctx.npc); newPart = TRAINING[i]; save(500); upload(true); extra += `<p style="color:var(--ok)">第 ${i + 1} 關過關！裝上新零件：${esc(newPart.part)}</p>`; }
+    if (win && i >= 0 && !S.cleared.includes(ctx.npc)) { S.cleared.push(ctx.npc); newPart = TRAINING[i]; save(500); upload(true); extra += `<p style="color:var(--ok)">第 ${i + 1} 關過關！裝上新零件：${esc(newPart.part)}</p>`; }
     if (ctx.err) extra += `<p class="bad">${esc(ctx.err)}</p>`;
     else if (ctx.notes && ctx.notes.length) extra += `<p class="bad">${esc(ctx.notes[0])}</p>`;
     if (!win && i >= 0 && !S.cleared.includes(ctx.npc)) extra += `<p style="color:#c4d0de">提示：${esc(TRAINING[i].tip)}</p>`;
   }
-  const last = res.rounds[res.rounds.length - 1];
-  const how = { steps: '<p>最後一局生命一樣，積木跑得比較少的一方獲勝。</p>', coin: '<p>最後一局完全打平，用抽籤決定。</p>', hp: '<p>最後一局時間到，生命比較多的一方獲勝。</p>', double: '<p>兩台同時倒下，受傷比較輕的一方獲勝。</p>' }[last.by] || '';
+  const how = res.rounds.map((r, i) => {
+    if (r.by === 'ko') return '';
+    const e = r.turns[r.turns.length - 1].p, n = `第 ${i + 1} 局`;
+    if (r.by === 'hp') return `<p>${n}時間到，比生命：${e[0].hp} 比 ${e[1].hp}。</p>`;
+    return `<p>${n}${e[0].hp === 0 ? '同時倒下' : '生命一樣'}，比誰跑的積木少：${r.steps[0]} 比 ${r.steps[1]}${r.by === 'tie' ? '，也一樣，平手' : ''}。</p>`;
+  }).join('') + (res.lot ? '<p>重賽後還是平手，用抽籤決定。</p>' : '');
   const body = `<div class="cmp"><div>${esc(B.a.name)}</div><div></div><div>${esc(B.b.name)}</div><b>${res.wins[0]}</b><span>局數</span><b>${res.wins[1]}</b><b>${res.avg_steps[0]}</b><span>每回合積木數</span><b>${res.avg_steps[1]}</b></div>${how}${extra}`;
   const home = () => newPart ? enterHangar(() => installAnim(newPart.slot, () => { mode = 'hangar'; renderHangar(); toast(`裝上了${newPart.part}！`); })) : enterHangar();
   const btns = ctx.test ? [['回去改程式', () => openCode()], ['再看一次', () => playBattle(Object.assign({}, B, { ctx }))], ['回機庫', home]]
@@ -530,13 +533,13 @@ function stepBattle(dt) {
       if (H) { pop(i, H[0], H[1]); if (p.hit === 'parry' || p.hit === 'blocked') burst(at, 26, 0x8fe9ff); }
       if (p.dmg) { burst(at, 30, p.hit === 'laser' ? fighters[1 - i].palette.glow : 0xffd9a0); setTimeout(() => pop(i, (p.fx && p.fx.includes('crit') ? '爆擊 ' : '') + '-' + p.dmg, p.hit === 'recoil' ? '#ffb020' : '#ff4d6d', 0.3), p.hit === 'recoil' ? 250 : 0); }
     });
-    if (tr.got !== null) { pop(tr.got, '+3 能量', '#ffd23f'); burst(fighters[tr.got].root.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 30, 0xffd23f); }
+    if (tr.got !== null) (tr.got === 2 ? [0, 1] : [tr.got]).forEach(g => { pop(g, '+3 能量', '#ffd23f'); burst(fighters[g].root.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 30, 0xffd23f); });
   }
   // HUD
   const H = (done || f > 0.6) ? Bs : A, mh = R().max_hp;
   $('hpA').style.transform = `scaleX(${H.p[0].hp / mh[0]})`; $('hpB').style.transform = `scaleX(${H.p[1].hp / mh[1]})`;
   pips($('enA'), H.p[0].en, R().en_max || 6); pips($('enB'), H.p[1].en, R().en_max || 6);
-  const w = [0, 0]; for (let q = 0; q < (done ? B.r + 1 : B.r); q++) w[B.res.rounds[q].winner]++;
+  const w = [0, 0]; for (let q = 0; q < (done ? B.r + 1 : B.r); q++) if (B.res.rounds[q].winner !== null) w[B.res.rounds[q].winner]++;
   $('score').textContent = `${w[0]} : ${w[1]}`;
   $('tn').textContent = B.waiting > 0 ? `${B.ctx.label || ''}・${Math.ceil(B.waiting)} 秒後開打` : `${B.ctx.label ? B.ctx.label + '・' : ''}${B.live ? '● 直播・' : ''}第 ${B.r + 1} 局・第 ${cur} / ${n} 回合`;
   if (tr) {
@@ -581,7 +584,7 @@ function runCup() {
   const M = CUP.M;
   const play = (a, b, label, key) => {
     if (b === 'me') [a, b] = [b, a];
-    const r = battle(spec(a), spec(b), seed0 + M.length * 7);
+    const r = playoff(spec(a), spec(b), seed0 + M.length * 7);
     const m = { a, b, res: r, label, key, win: r.winner === 0 ? a : b, lose: r.winner === 0 ? b : a, am: meta(a), bm: meta(b) };
     M.push(m); return m;
   };
@@ -628,8 +631,8 @@ async function refreshPvp() {
     $('pvpBoard').innerHTML = '<tr><th>#</th><th>駕駛員</th><th>班級</th><th class="num">積分</th><th class="num">勝／場</th></tr>' + (b.rows.map((r, i) => `<tr class="${r.id === USER.id ? 'me' : ''}"><td>${i + 1}</td><td>${esc(r.name)}</td><td>${esc(r.cls || '')}</td><td class="num">${Math.round(r.rating)}</td><td class="num">${r.wins}／${r.games}</td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mute)">還沒有人打過 PVP</td></tr>');
     $('pvpHist').innerHTML = '<tr><th>時間</th><th>對手</th><th>結果</th><th class="num">積分</th><th></th></tr>' + (h.rows.map(r => {
       const iamA = r.a === USER.id, opp = iamA ? (r.npc ? (NPCS[r.npc] ? NPCS[r.npc].name + '（電腦）' : r.npc) : r.bn) : r.an + '（向你挑戰）';
-      const won = iamA ? r.winner === 0 : r.winner === 1, d = iamA ? r.delta : -r.delta;
-      return `<tr><td>${fmtT(r.done_at)}</td><td>${esc(opp)}</td><td class="${won ? 'win' : 'lose'}">${won ? '勝' : '敗'} ${iamA ? r.wins_a : r.wins_b}:${iamA ? r.wins_b : r.wins_a}</td><td class="num ${d >= 0 ? 'win' : 'lose'}">${d >= 0 ? '+' : ''}${d}</td><td><button class="btn ghost sm" data-rp="${r.id}">重播</button></td></tr>`;
+      const tie = r.winner === 2, won = iamA ? r.winner === 0 : r.winner === 1, d = iamA ? r.delta : -r.delta;
+      return `<tr><td>${fmtT(r.done_at)}</td><td>${esc(opp)}</td><td class="${tie ? '' : won ? 'win' : 'lose'}">${tie ? '平' : won ? '勝' : '敗'} ${iamA ? r.wins_a : r.wins_b}:${iamA ? r.wins_b : r.wins_a}</td><td class="num ${d >= 0 ? 'win' : 'lose'}">${d >= 0 ? '+' : ''}${d}</td><td><button class="btn ghost sm" data-rp="${r.id}">重播</button></td></tr>`;
     }).join('') || '<tr><td colspan="5" style="color:var(--mute)">還沒有對戰紀錄</td></tr>');
   } catch (e) { toast(e.message, 4000); }
 }
@@ -640,19 +643,17 @@ async function pvpGo() {
   if (!(LO && LO.ready)) return toast('先在「寫程式」按「上傳機甲」');
   $('pvpGo').disabled = true; $('pvpGo').textContent = '配對中…';
   try {
-    const d = await api('pvp/start', {});
-    const res = battle({ ir: d.me.ir }, d.npc ? { npc: d.npc } : { ir: d.opp.ir }, d.seed);
-    const f = await api('pvp/finish', { id: d.id, winner: res.winner, wins: res.wins, steps: res.avg_steps });
-    LO.rating = f.rating; LO.games++; if (res.winner === 0) LO.wins++;
+    const d = await api('pvp/fight', {}), res = d.res; // 勝負由伺服器計算
+    LO.rating = d.rating; LO.games++; if (res.winner === 0) LO.wins++;
     const bm = d.npc ? { name: NPCS[d.npc].name, desc: '電腦機甲', palette: 'crimson', ranks: FULL() } : { name: (d.opp.look && d.opp.look.name) || d.opp.name, desc: `積分 ${Math.round(d.opp.rating)}`, palette: d.opp.look || 'crimson', ranks: FULL() };
-    playBattle({ res, a: { name: pilotName(), palette: d.me.look || look(), ranks: parts() }, b: bm, key: null, ctx: { pvp: true, delta: f.delta, rating: f.rating } });
+    playBattle({ res, a: { name: pilotName(), palette: d.look || look(), ranks: parts() }, b: bm, key: null, ctx: { pvp: true, delta: d.delta, rating: d.rating } });
   } catch (e) { toast(e.message, 4500); }
   $('pvpGo').disabled = !(LO && LO.ready); $('pvpGo').textContent = '配對對手';
 }
 async function replayPvp(id) {
   try {
     const d = await api('pvp/replay?id=' + id), m = d.match;
-    const res = battle({ ir: d.a.ir }, m.npc ? { npc: m.npc } : { ir: d.b.ir }, m.seed);
+    const res = d.res;
     const bm = m.npc ? { name: NPCS[m.npc].name, desc: '電腦機甲', palette: 'crimson', ranks: FULL() } : { name: d.b.name, palette: d.b.look || 'crimson', ranks: FULL() };
     playBattle({ res, a: { name: d.a.name, palette: d.a.look || 'hero', ranks: FULL() }, b: bm, key: null, ctx: { replay: true, label: 'PVP 重播' } });
   } catch (e) { toast(e.message, 4000); }

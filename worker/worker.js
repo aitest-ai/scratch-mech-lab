@@ -1,5 +1,6 @@
 // Scratch 機甲研究所：後端 API（Cloudflare Worker + D1）
 // 網頁本身放在 Vercel，/api/* 轉到這裡。
+import { battle, cleanIR } from '../public/js/engine.js';
 const now = () => Date.now();
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const fail = (msg, s = 400) => json({ error: msg }, s);
@@ -12,7 +13,7 @@ async function hash(pw, salt) {
 }
 // 電腦機甲的積分（PVP 找不到同學時配對）
 const NPC_RATING = { t1: 800, rush: 950, shield: 1000, reader: 1050, sniper: 1150, gale: 1200, brute: 1100 };
-const elo = (ra, rb, win) => 24 * ((win ? 1 : 0) - 1 / (1 + Math.pow(10, (rb - ra) / 400)));
+const elo = (ra, rb, s) => 24 * (s - 1 / (1 + Math.pow(10, (rb - ra) / 400)));
 const pub = u => ({ id: u.id, role: u.role, name: u.name, cls: u.cls, seat: u.seat, login: u.login });
 const day = () => new Date(now() + 8 * 3600e3).toISOString().slice(0, 10);
 const MAXPROJ = 400000;
@@ -101,8 +102,9 @@ async function api(req, env, url, p) {
     return json({ ok: true });
   }
   if (p === 'loadout') { // 上傳機甲：只存編譯後的程式樹
-    const ir = JSON.stringify(body.ir || null); if (ir.length > MAXPROJ) return fail('程式太大了');
+    if (JSON.stringify(body.ir || null).length > MAXPROJ) return fail('程式太大了');
     if (!body.ir || !Array.isArray(body.ir.turn)) return fail('機甲程式格式不對');
+    let ir; try { ir = JSON.stringify(cleanIR(body.ir)); battle({ ir: JSON.parse(ir) }, { npc: 't1' }, 7); } catch (e) { return fail('機甲程式格式不對'); }
     const cur = await first('SELECT ver FROM loadouts WHERE user_id=?', me.id), ver = (cur ? cur.ver : 0) + 1;
     const look = JSON.stringify(body.look || null), stats = JSON.stringify(body.stats || null), ready = body.ir.turn.length ? 1 : 0;
     await db.batch([
@@ -111,14 +113,15 @@ async function api(req, env, url, p) {
     ]);
     return json({ ok: true, ver, ready: !!ready });
   }
-  if (p === 'pvp/start') {
-    const mine = await first('SELECT * FROM loadouts WHERE user_id=?', me.id);
+  if (p === 'pvp/start' || p === 'pvp/finish') return fail('系統更新了，請重新整理網頁', 410);
+  if (p === 'pvp/fight') { // 配對、計算、記分都在伺服器；網頁只負責播放
+    const t = now(), mine = await first('SELECT * FROM loadouts WHERE user_id=?', me.id);
     if (!mine || !mine.ready) return fail('先把機甲上傳，才能上場 PVP');
-    if (mine.last_pvp && now() - mine.last_pvp < 8000) return fail('機甲整備中，幾秒後再配對');
-    await run("UPDATE pvp SET status='void' WHERE a=? AND status='pending'", me.id);
-    const pool = await all("SELECT l.user_id, l.rating, l.ver FROM loadouts l JOIN users u ON u.id=l.user_id WHERE l.ready=1 AND l.user_id<>? AND u.active=1 AND u.role='student'", me.id);
+    const lock = await run('UPDATE loadouts SET last_pvp=? WHERE user_id=? AND (last_pvp IS NULL OR last_pvp<=?)', t, me.id, t - 8000);
+    if (!lock.meta.changes) return fail('機甲整備中，幾秒後再配對');
+    const pool = await all("SELECT l.user_id, l.rating FROM loadouts l JOIN users u ON u.id=l.user_id WHERE l.ready=1 AND l.user_id<>? AND u.active=1 AND u.role='student'", me.id);
     let opp = null, npc = null;
-    if (pool.length && body.mode !== 'npc' && (body.mode === 'human' || Math.random() < 0.8)) {
+    if (pool.length && Math.random() < 0.8) {
       pool.sort((x, y) => Math.abs(x.rating - mine.rating) - Math.abs(y.rating - mine.rating));
       const pick = pool[Math.floor(Math.random() * Math.min(6, pool.length))];
       opp = await first('SELECT l.*, u.name FROM loadouts l JOIN users u ON u.id=l.user_id WHERE l.user_id=?', pick.user_id);
@@ -126,23 +129,19 @@ async function api(req, env, url, p) {
       const ks = Object.keys(NPC_RATING).sort((x, y) => Math.abs(NPC_RATING[x] - mine.rating) - Math.abs(NPC_RATING[y] - mine.rating));
       npc = ks[Math.floor(Math.random() * 3)];
     }
-    const seed = 1 + Math.floor(Math.random() * 999999);
-    const m = await first('INSERT INTO pvp (a, a_ver, b, b_ver, npc, seed, ra, rb, created_at) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id', me.id, mine.ver, opp ? opp.user_id : null, opp ? opp.ver : null, npc, seed, mine.rating, opp ? opp.rating : NPC_RATING[npc], now());
-    await run('UPDATE loadouts SET last_pvp=? WHERE user_id=?', now(), me.id);
-    return json({ id: m.id, seed, npc, me: { ir: JSON.parse(mine.ir), look: JSON.parse(mine.look || 'null'), rating: mine.rating },
-      opp: opp ? { name: opp.name, ir: JSON.parse(opp.ir), look: JSON.parse(opp.look || 'null'), rating: opp.rating } : { rating: NPC_RATING[npc] } });
-  }
-  if (p === 'pvp/finish') {
-    const m = await first("SELECT * FROM pvp WHERE id=? AND a=? AND status='pending'", int(body.id), me.id);
-    if (!m) return fail('找不到這場配對');
-    const aw = body.winner === 0, delta = Math.round(elo(m.ra, m.rb, aw) * 10) / 10;
+    const seed = 1 + Math.floor(Math.random() * 999999), rb = opp ? opp.rating : NPC_RATING[npc];
+    const m = await first('INSERT INTO pvp (a, a_ver, b, b_ver, npc, seed, ra, rb, created_at) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id', me.id, mine.ver, opp ? opp.user_id : null, opp ? opp.ver : null, npc, seed, mine.rating, rb, t);
+    let res;
+    try { res = battle({ ir: cleanIR(JSON.parse(mine.ir)) }, opp ? { ir: cleanIR(JSON.parse(opp.ir)) } : { npc }, seed); }
+    catch (e) { console.error('pvp', m.id, e); await run("UPDATE pvp SET status='error' WHERE id=?", m.id); return fail('這場沒有算完，不計分，請再配對一次', 503); }
+    const s = res.winner === null ? 0.5 : res.winner === 0 ? 1 : 0, delta = Math.round(elo(mine.rating, rb, s) * 10) / 10;
     const ops = [
-      db.prepare("UPDATE pvp SET status='done', winner=?, wins_a=?, wins_b=?, steps_a=?, steps_b=?, delta=?, done_at=? WHERE id=?").bind(aw ? 0 : 1, int(body.wins && body.wins[0]) || 0, int(body.wins && body.wins[1]) || 0, +(body.steps && body.steps[0]) || 0, +(body.steps && body.steps[1]) || 0, delta, now(), m.id),
-      db.prepare('UPDATE loadouts SET rating=rating+?, games=games+1, wins=wins+? WHERE user_id=?').bind(delta, aw ? 1 : 0, me.id),
+      db.prepare("UPDATE pvp SET status='done', winner=?, wins_a=?, wins_b=?, steps_a=?, steps_b=?, delta=?, done_at=? WHERE id=?").bind(s === 0.5 ? 2 : s ? 0 : 1, res.wins[0], res.wins[1], res.avg_steps[0], res.avg_steps[1], delta, now(), m.id),
+      db.prepare('UPDATE loadouts SET rating=rating+?, games=games+1, wins=wins+? WHERE user_id=?').bind(delta, s === 1 ? 1 : 0, me.id),
     ];
-    if (m.b) ops.push(db.prepare('UPDATE loadouts SET rating=rating-?, games=games+1, wins=wins+? WHERE user_id=?').bind(delta, aw ? 0 : 1, m.b));
+    if (opp) ops.push(db.prepare('UPDATE loadouts SET rating=rating-?, games=games+1, wins=wins+? WHERE user_id=?').bind(delta, s === 0 ? 1 : 0, opp.user_id));
     await db.batch(ops);
-    return json({ ok: true, delta, rating: Math.round((m.ra + delta) * 10) / 10 });
+    return json({ id: m.id, res, npc, delta, rating: Math.round((mine.rating + delta) * 10) / 10, look: JSON.parse(mine.look || 'null'), opp: opp ? { name: opp.name, look: JSON.parse(opp.look || 'null'), rating: opp.rating } : null });
   }
   if (p === 'pvp/history') {
     const rows = await all("SELECT p.id, p.a, p.b, p.npc, p.winner, p.wins_a, p.wins_b, p.delta, p.done_at, ua.name an, ub.name bn FROM pvp p JOIN users ua ON ua.id=p.a LEFT JOIN users ub ON ub.id=p.b WHERE (p.a=? OR p.b=?) AND p.status='done' ORDER BY p.id DESC LIMIT 30", me.id, me.id);
@@ -154,11 +153,11 @@ async function api(req, env, url, p) {
     const lv = (u, v) => u ? first('SELECT v.ir, v.look, u.name FROM loadout_vers v JOIN users u ON u.id=v.user_id WHERE v.user_id=? AND v.ver=?', u, v) : null;
     const a = await lv(m.a, m.a_ver), b = await lv(m.b, m.b_ver);
     if (!a || (m.b && !b)) return fail('這場對戰的機甲資料已經不在了');
-    const pk = x => x ? { name: x.name, ir: JSON.parse(x.ir), look: JSON.parse(x.look || 'null') } : null;
-    return json({ match: m, a: pk(a), b: pk(b) });
+    const ir = x => ({ ir: cleanIR(JSON.parse(x.ir)) }), pk = x => x ? { name: x.name, look: JSON.parse(x.look || 'null') } : null;
+    return json({ match: m, res: battle(ir(a), m.npc ? { npc: m.npc } : ir(b), m.seed), a: pk(a), b: pk(b) });
   }
   if (p === 'board') {
-    const rows = await all("SELECT u.id, u.name, u.cls, l.rating, l.games, l.wins FROM loadouts l JOIN users u ON u.id=l.user_id WHERE l.ready=1 AND u.active=1 AND u.role='student' AND l.games>0 ORDER BY l.rating DESC LIMIT 200");
+    const rows = await all("SELECT u.id, u.name, u.cls, l.rating, l.games, l.wins FROM loadouts l JOIN users u ON u.id=l.user_id WHERE l.ready=1 AND u.active=1 AND u.role='student' AND l.games>0 ORDER BY l.rating DESC, u.id LIMIT 200");
     return json({ rows });
   }
   if (p === 'events') return json({ rows: await all("SELECT id, name, status, updated_at FROM events WHERE status<>'draft' ORDER BY id DESC LIMIT 10"), now: now() });
@@ -213,7 +212,7 @@ async function api(req, env, url, p) {
   }
   if (p === 't/ready') {
     const cl = await myClasses(); if (!cl.length) return json({ rows: [] });
-    return json({ rows: await all(`SELECT u.id, u.name, u.cls, u.seat, l.rating FROM loadouts l JOIN users u ON u.id=l.user_id WHERE l.ready=1 AND u.active=1 AND u.role='student' AND u.cls IN (${inList(cl)}) ORDER BY l.rating DESC`, ...cl) });
+    return json({ rows: await all(`SELECT u.id, u.name, u.cls, u.seat, l.rating FROM loadouts l JOIN users u ON u.id=l.user_id WHERE l.ready=1 AND u.active=1 AND u.role='student' AND u.cls IN (${inList(cl)}) ORDER BY l.rating DESC, u.id`, ...cl) });
   }
   if (p === 't/specs') {
     const ids = (body.ids || []).map(int).filter(Boolean).slice(0, 300); if (!ids.length) return json({ rows: [] });

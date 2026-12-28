@@ -1,5 +1,5 @@
 import { api, token, serverNow } from './api.js';
-import { battle, compileProject, TRAINING, NPCS } from './engine.js';
+import { playoff, compileProject, TRAINING, NPCS } from './engine.js';
 import * as ED from './scratch.js';
 
 const $ = id => document.getElementById(id);
@@ -86,7 +86,7 @@ async function openDetail(id) {
   const sum = k => d.tel.reduce((a, t) => a + (t[k] || 0), 0);
   const vs = d.versions.slice().reverse(); // 舊到新
   const cleared = (d.data && d.data.cleared) || [];
-  const res = v => { const r = v.result; if (!r || !r.npc) return ''; const n = NPCS[r.npc] ? NPCS[r.npc].name : r.npc; return `<span class="${r.winner === 0 ? 'win' : 'lose'}">對 ${esc(n)} ${r.winner === 0 ? '勝' : '敗'} ${r.wins ? r.wins.join(':') : ''}</span>`; };
+  const res = v => { const r = v.result; if (!r || !r.npc) return ''; const n = NPCS[r.npc] ? NPCS[r.npc].name : r.npc; return `<span class="${r.winner === 0 ? 'win' : r.winner === 1 ? 'lose' : ''}">對 ${esc(n)} ${r.winner === 0 ? '勝' : r.winner === 1 ? '敗' : '平'} ${r.wins ? r.wins.join(':') : ''}</span>`; };
   const verHtml = vs.map((v, i) => {
     const prev = vs[i - 1], gap = prev ? Math.round((v.created_at - prev.created_at) / 1000) : null;
     const kind = { test: '試跑', upload: '<b style="color:var(--ok)">上傳</b>', paint: '外觀' }[v.kind] || v.kind;
@@ -98,7 +98,7 @@ async function openDetail(id) {
     <p class="mute" style="margin:8px 0 0">訓練過關：${TRAINING.map((t, i) => `<span class="tag ${cleared.includes(t.npc) ? 'add' : ''}">${i + 1}. ${esc(NPCS[t.npc].name)}</span>`).join('')}</p></div>
     <div class="grid2"><div class="card"><h2>程式版本（${vs.length}）</h2>${verHtml || '<p class="mute">還沒有試跑或上傳</p>'}</div>
     <div><div class="card"><h2>每天的投入</h2><table><tr><th>日期</th><th class="num">編輯（分）</th><th class="num">修改</th><th class="num">試跑</th><th class="num">上傳</th></tr>${d.tel.map(t => `<tr><td>${t.day}</td><td class="num">${mins(t.active_ms)}</td><td class="num">${t.edits}</td><td class="num">${t.tests}</td><td class="num">${t.uploads}</td></tr>`).join('') || '<tr><td colspan="5" class="mute">沒有紀錄</td></tr>'}</table></div>
-    <div class="card"><h2>PVP 紀錄</h2><table><tr><th>時間</th><th>對手</th><th>結果</th><th class="num">積分</th></tr>${d.pvp.map(p => { const a = p.a === id, won = a ? p.winner === 0 : p.winner === 1; return `<tr><td>${fmt(p.done_at)}</td><td>${esc(a ? (p.npc ? (NPCS[p.npc] || {}).name + '（電腦）' : p.bn) : p.an)}</td><td class="${won ? 'win' : 'lose'}">${won ? '勝' : '敗'}</td><td class="num">${a ? p.delta : -p.delta}</td></tr>`; }).join('') || '<tr><td colspan="4" class="mute">沒有紀錄</td></tr>'}</table></div></div></div>`;
+    <div class="card"><h2>PVP 紀錄</h2><table><tr><th>時間</th><th>對手</th><th>結果</th><th class="num">積分</th></tr>${d.pvp.map(p => { const a = p.a === id, won = a ? p.winner === 0 : p.winner === 1; return `<tr><td>${fmt(p.done_at)}</td><td>${esc(a ? (p.npc ? (NPCS[p.npc] || {}).name + '（電腦）' : p.bn) : p.an)}</td><td class="${p.winner === 2 ? '' : won ? 'win' : 'lose'}">${p.winner === 2 ? '平' : won ? '勝' : '敗'}</td><td class="num">${a ? p.delta : -p.delta}</td></tr>`; }).join('') || '<tr><td colspan="4" class="mute">沒有紀錄</td></tr>'}</table></div></div></div>`;
   $('detail').onclick = async e => {
     const b = e.target.closest('[data-view]');
     if (b) { const r = await api('t/version?id=' + b.dataset.view); return viewProject(r.version.project, `${u.name}・${fmt(r.version.created_at)}`); }
@@ -286,7 +286,7 @@ async function playWave() {
   const start = serverNow() + 10000; let end = start; const rows = [];
   for (const m of ready) {
     const seed = 1 + Math.floor(Math.random() * 99999);
-    const res = battle(spec[m.a], spec[m.b], seed);
+    const res = playoff(spec[m.a], spec[m.b], seed);
     const dur = res.rounds.reduce((a, r) => a + (r.turns.length + 2) * 1000, 0) + 1500;
     const win = res.winner === 0 ? m.a : m.b, lose = res.winner === 0 ? m.b : m.a;
     st.res[m.k] = { a: m.a, b: m.b, win, lose, wins: res.wins };
